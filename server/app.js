@@ -9,6 +9,7 @@ import { ModelLibrary } from './models.js';
 import { buildGlb, fileStem } from '../public/js/modelfile.js';
 import { buildOpenApi, API_VERSION } from './openapi.js';
 import * as mapbox from './mapbox.js';
+import { proxyMapbox, proxiedUrl, PLACEHOLDER_TOKEN, PROXY_PREFIX } from './mapbox-proxy.js';
 import { imageryDatesAt, skyfiSearch, gibsDatesAt } from './imagery.js';
 import { IMAGERY_SOURCES, IMAGERY_BY_ID } from '../public/js/imagery.js';
 import {
@@ -183,7 +184,8 @@ export async function createApp(cfg, deps = {}) {
   route('GET', '/api/v1/map/config', (_req, res) => {
     if (!cfg.mapbox.token) throw new HttpError(503, 'mapbox_not_configured', 'Mapbox is not configured. Set MAPBOX_TOKEN in .env and restart.');
     res.setHeader('Cache-Control', 'no-store');
-    return { provider: 'mapbox', accessToken: cfg.mapbox.token, styles: mapbox.STYLES, skyfi: Boolean(cfg.skyfi.apiKey), imagine: Boolean(cfg.openai.apiKey) };
+    const proxy = cfg.mapbox.proxy ? { accessToken: PLACEHOLDER_TOKEN, proxy: PROXY_PREFIX.slice(0, -1) } : { accessToken: cfg.mapbox.token };
+    return { provider: 'mapbox', ...proxy, styles: mapbox.STYLES, skyfi: Boolean(cfg.skyfi.apiKey), imagine: Boolean(cfg.openai.apiKey) };
   }, { public: true });
 
   route('GET', '/api/v1/reference-objects', () => ({ items: REFERENCE_OBJECTS }), { public: true });
@@ -480,12 +482,14 @@ export async function createApp(cfg, deps = {}) {
 
   route('GET', '/api/v1/sites/:id/snapshot', (req, res, { params, query }) => {
     const site = getSite(params.id);
-    if (!site.features.length && !site.view) throw new HttpError(400, 'invalid_request', 'Site has no features or view to snapshot');
+    const visible = site.features.filter((f) => !f.properties.hidden);
+    if (!visible.length && !site.view) throw new HttpError(400, 'invalid_request', 'Site has no visible features or view to snapshot');
     const size = /^\d{2,4}x\d{2,4}$/.test(query.get('size') || '') ? query.get('size') : '600x400';
     const mapType = mapbox.STYLES[query.get('mapType')] ? query.get('mapType') : 'satellite';
-    const url = mapbox.staticImageUrl(cfg.mapbox, {
-      features: site.features, center: site.view?.center, zoom: site.view?.zoom ?? 17, size, retina: query.get('retina') !== 'false', mapType,
+    const direct = mapbox.staticImageUrl(cfg.mapbox, {
+      features: visible, center: site.view?.center, zoom: site.view?.zoom ?? 17, size, retina: query.get('retina') !== 'false', mapType,
     });
+    const url = cfg.mapbox.proxy ? proxiedUrl(baseUrl(req), direct) : direct;
     if (query.get('format') === 'redirect') { res.writeHead(302, { Location: url }).end(); return; }
     return { url };
   });
@@ -536,6 +540,11 @@ export async function createApp(cfg, deps = {}) {
 
     if (pathname === '/openapi.json') return sendJson(res, 200, buildOpenApi(baseUrl(req)));
     if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname);
+
+    if (cfg.mapbox.proxy && pathname.startsWith(PROXY_PREFIX)) {
+      if (!authorized(req)) throw new HttpError(401, 'unauthorized', 'Missing or invalid API key (X-API-Key header or Bearer token)');
+      return proxyMapbox(cfg.mapbox, req, res, pathname.slice(PROXY_PREFIX.length), url.searchParams);
+    }
 
     let matchedPath = false;
     for (const r of routes) {

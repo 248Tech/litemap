@@ -172,6 +172,51 @@ test('per-feature showLabel and showMeasurements are stored only when set, and v
   assert.equal((await call('POST', `/api/v1/sites/${created.body.id}/features`, { type: 'Feature', geometry: square(C, 5, 5), properties: { showMeasurements: 1 } })).status, 400);
 });
 
+test('per-feature hidden flag is stored only when true, validated, and kept out of snapshots', async () => {
+  const site = await call('POST', '/api/v1/sites', {
+    name: 'Visibility',
+    features: [
+      { type: 'Feature', geometry: square(C, 20, 10), properties: { name: 'Hidden lot', hidden: true } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { name: 'Shown', hidden: false } },
+    ],
+  });
+  assert.equal(site.status, 201);
+  const [hid, shown] = site.body.features.features;
+  assert.equal(hid.properties.hidden, true);
+  assert.equal(hid.properties.name, 'Hidden lot');
+  assert.equal('hidden' in shown.properties, false);
+  assert.equal((await call('POST', `/api/v1/sites/${site.body.id}/features`, { type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { hidden: 'yes' } })).status, 400);
+  const { url } = (await call('GET', `/api/v1/sites/${site.body.id}/snapshot`)).body;
+  assert.ok(url.includes('pin-') || url.includes('marker'), 'visible pin is drawn');
+  assert.ok(!decodeURIComponent(url).includes('"Polygon"'), 'hidden area is not drawn');
+
+  const allHidden = await call('POST', '/api/v1/sites', { name: 'All hidden', features: [{ type: 'Feature', geometry: square(C, 5, 5), properties: { hidden: true } }] });
+  assert.equal((await call('GET', `/api/v1/sites/${allHidden.body.id}/snapshot`)).status, 400);
+});
+
+test('showTitle is kept (true or false) on every kind but text, and validated', async () => {
+  const site = await call('POST', '/api/v1/sites', {
+    name: 'Titles',
+    features: [
+      { type: 'Feature', geometry: square(C, 20, 10), properties: { name: 'Tent lawn', showTitle: false } },
+      { type: 'Feature', geometry: { type: 'LineString', coordinates: [C, [C[0] + 0.001, C[1]]] }, properties: { name: 'Driveway', showTitle: true } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { name: 'Gate', showTitle: true } },
+      { type: 'Feature', geometry: square(C, 5, 5), properties: { name: 'Plain' } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { kind: 'reference', name: 'Main tent', showTitle: false, reference: { templateId: 'tent-40x60' } } },
+      { type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { kind: 'text', text: 'Note', showTitle: true } },
+    ],
+  });
+  assert.equal(site.status, 201);
+  const [area, line, pin, plain, tent, text] = site.body.features.features;
+  assert.equal(area.properties.showTitle, false);
+  assert.equal(line.properties.showTitle, true);
+  assert.equal(pin.properties.showTitle, true);
+  assert.equal('showTitle' in plain.properties, false);
+  assert.equal(tent.properties.showTitle, false);
+  assert.equal('showTitle' in text.properties, false, 'a text box is its own text');
+  assert.equal((await call('POST', `/api/v1/sites/${site.body.id}/features`, { type: 'Feature', geometry: square(C, 5, 5), properties: { showTitle: 'on' } })).status, 400);
+});
+
 test('tent builder settings are validated and stored only on tents', async () => {
   const tent = (templateId, t, extra = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: C }, properties: { reference: { templateId, tent: t, ...extra } } });
   const site = await call('POST', '/api/v1/sites', { name: 'Tents', features: [tent('tent-40x60', { roof: 'auto', peak: 6, walls: { left: 'window', back: 'none' } })] });

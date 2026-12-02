@@ -4,3 +4,5 @@ keys/
 *.p8
 .env
 _site/
+.env.*
+!.env.example
