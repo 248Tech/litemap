@@ -178,6 +178,11 @@ function normalize(input, i = state.features.length) {
   p.notes ||= '';
   if (p.showLabel === false && kind !== 'text') p.showLabel = false; else delete p.showLabel;
   if (p.showMeasurements === true && MEASURABLE.has(kind)) p.showMeasurements = true; else delete p.showMeasurements;
+  if (p.hidden === true) p.hidden = true; else delete p.hidden;
+  if (typeof p.showTitle !== 'boolean' || kind === 'text') delete p.showTitle;
+  // Sites saved before titles existed: on objects and pins the label switch also hid the name.
+  if ((kind === 'reference' || kind === 'marker') && p.showLabel === false && p.showTitle === undefined) p.showTitle = false;
+  if (kind === 'marker') delete p.showLabel; // a pin's only tag is its title
   if (kind === 'reference') {
     const r = (p.reference ||= {});
     const tpl = REFERENCE_BY_ID[r.templateId];
@@ -292,7 +297,7 @@ function sync3d() {
     if (!has) map.addLayer(tents3d);
   } catch { map.once('idle', sync3d); return; } // style mid-update: try again when the map settles
   tents3d.setTents(state.features
-    .filter((f) => f.properties.kind === 'reference' && (isTent(f.properties.reference.templateId) || has3d(f.properties.reference.templateId)) && !f.properties.reference.objectId)
+    .filter((f) => f.properties.kind === 'reference' && !f.properties.hidden && (isTent(f.properties.reference.templateId) || has3d(f.properties.reference.templateId)) && !f.properties.reference.objectId)
     .map((f) => {
       const r = f.properties.reference;
       if (has3d(r.templateId)) return { center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
@@ -468,6 +473,8 @@ function renderFeature(f) {
   if (!v) { v = new View(f.id); views.set(f.id, v); }
   const p = f.properties, k = p.kind, c = p.color;
   const sel = f.id === state.selectedId;
+  // Hidden objects stay in the list but leave the map; selecting one shows it so it can be edited.
+  if (p.hidden && !sel) { v.destroy(); return; }
   const edit = sel && !READONLY;
   const pts = verts(f);
   const fid = f.id;
@@ -476,10 +483,14 @@ function renderFeature(f) {
 
   if (k === 'distance') {
     v.overlay('main', 'polyline', pts, styleFor(f, sel));
-    if (showLbl) labels.push({ coord: geo.pointAlong(pts, 0.5), cls: 'lm-label', c, text: fmtL(p.metrics.lengthM), span: sel ? null : p.metrics.lengthM, data: { fid } });
+    const at = geo.pointAlong(pts, 0.5), span = sel ? null : p.metrics.lengthM;
+    if (showLbl) labels.push({ coord: at, cls: 'lm-label', c, text: fmtL(p.metrics.lengthM), span, data: { fid } });
+    if (titleShown(p)) labels.push({ coord: at, cls: `lm-label lm-title${showLbl ? '' : ' solo'}`, c, text: shortName(p.name.trim()), span, data: { fid } });
   } else if (k === 'area') {
     v.overlay('main', 'polygon', pts, styleFor(f, sel));
-    if (showLbl) labels.push({ coord: geo.centroid(pts), cls: 'lm-label', c, text: fmtA(p.metrics.areaM2), span: sel ? null : Math.sqrt(p.metrics.areaM2), data: { fid } });
+    const at = geo.centroid(pts), span = sel ? null : Math.sqrt(p.metrics.areaM2);
+    if (showLbl) labels.push({ coord: at, cls: 'lm-label', c, text: fmtA(p.metrics.areaM2), span, data: { fid } });
+    if (titleShown(p)) labels.push({ coord: at, cls: `lm-label lm-title${showLbl ? '' : ' solo'}`, c, text: shortName(p.name.trim()), span, data: { fid } });
   } else if (k === 'reference') {
     const r = p.reference;
     v.overlay('main', 'polygon', pts, styleFor(f, sel));
@@ -494,11 +505,14 @@ function renderFeature(f) {
         : skinSpec(r, c);
       if (spec) putObjImage(imgId, spec); else removeObjImage(imgId);
     } else removeObjImage(imgId);
-    if (showLbl && !edit) {
-      labels.push({ coord: r.center, cls: 'lm-label', c, text: `${shortName(p.name)} · ${geo.fmtDims(r.width, r.length, state.units, r.shape)}`, span: sel ? null : Math.max(r.width, r.length || 0), data: { fid } });
-    }
+    const span = sel ? null : Math.max(r.width, r.length || 0);
+    const sizeLbl = showLbl && !edit; // the size tag would sit on the move handle while editing
+    if (sizeLbl) labels.push({ coord: r.center, cls: 'lm-label', c, text: geo.fmtDims(r.width, r.length, state.units, r.shape), span, data: { fid } });
+    // while editing, keep the title lifted above the centre so it clears the move handle
+    if (titleShown(p)) labels.push({ coord: r.center, cls: `lm-label lm-title${sizeLbl || edit ? '' : ' solo'}`, c, text: shortName(p.name.trim()), span, data: { fid } });
   } else if (k === 'drawing') {
     v.overlay('main', 'polyline', pts, { stroke: c, width: p.style.width + (sel ? 1.5 : 0) });
+    if (titleShown(p)) labels.push({ coord: geo.pointAlong(pts, 0.5), cls: 'lm-label lm-title solo', c, text: shortName(p.name.trim()), span: sel ? null : p.metrics.lengthM, data: { fid } });
   } else if (k === 'text') {
     labels.push({
       coord: pts[0], cls: `lm-text${sel ? ' sel' : ''}${p.style.box ? '' : ' nobox'}`, c, fs: p.style.size,
@@ -507,7 +521,7 @@ function renderFeature(f) {
   } else if (k === 'marker') {
     labels.push({
       coord: pts[0], cls: `lm-pin${sel ? ' sel' : ''}`, c,
-      html: `<span>${showLbl ? esc(p.name) : ''}</span><i></i>`,
+      html: `<span>${titleShown(p) ? esc(p.name) : ''}</span><i></i>`, // a pin's tag is its title
       data: edit ? { fid, handle: 'move' } : { fid },
     });
   }
@@ -542,6 +556,19 @@ function renderFeature(f) {
   v.annotations('handles', handles);
 }
 const shortName = (n) => (n.length > 28 ? `${n.slice(0, 27)}…` : n);
+/*
+ * Titles: every object except a text box can show its name as a title on the map, separate from
+ * its label (length, area or size). `showTitle` true/false is the user's choice. Left unset:
+ * - objects and pins show it, as their names always did (normalize() carries over names hidden on older sites);
+ * - distances, areas and drawings show it once renamed from the automatic "Distance 3".
+ */
+const TITLED = new Set(['distance', 'area', 'reference', 'marker', 'drawing']);
+const AUTO_NAME = new RegExp(`^(${Object.values(KIND_LABEL).join('|')}) \\d+$`);
+const hasCustomName = (p) => Boolean(p.name?.trim()) && !AUTO_NAME.test(p.name.trim());
+const titleDefault = (p) => (p.kind === 'reference' || p.kind === 'marker' ? true : hasCustomName(p));
+const titleShown = (p) => TITLED.has(p.kind) && Boolean(p.name?.trim()) && (p.showTitle ?? titleDefault(p));
+/** What the separate label shows for each kind (pins and drawings have none). */
+const LABEL_NOUN = { distance: 'length', area: 'area', reference: 'size' };
 
 function syncAllViews() {
   if (!map) return;
@@ -859,6 +886,7 @@ function hitTest(ll, ev) {
   let areaHit = null, areaSize = Infinity;
   for (let i = state.features.length - 1; i >= 0; i--) {
     const f = state.features[i], k = f.properties.kind;
+    if (f.properties.hidden && f.id !== state.selectedId) continue;
     const pts = verts(f).map(frame.toXY);
     if (k === 'marker' && Math.hypot(...pts[0]) < tol * 2) return f.id;
     if (k === 'distance' || k === 'drawing') {
@@ -957,7 +985,7 @@ function snapExcept(ll, ev, d) {
   if (ev.altKey) return ll;
   let best = null, bestD = 10;
   for (const f of state.features) {
-    if (f.properties.kind === 'marker') continue;
+    if (f.properties.kind === 'marker' || f.properties.hidden) continue;
     verts(f).forEach((p, i) => {
       if (f.id === d.fid && i === d.index) return;
       const dist = pixelDist(p, ev);
@@ -1055,10 +1083,13 @@ function renderList() {
   }
   ul.innerHTML = fs.map((f) => {
     const p = f.properties;
-    return `<li data-id="${esc(f.id)}" class="${f.id === state.selectedId ? 'sel' : ''}" title="Double-click to zoom">
+    const cls = [f.id === state.selectedId ? 'sel' : '', p.hidden ? 'off' : ''].filter(Boolean).join(' ');
+    const renamable = !READONLY && p.kind !== 'text';
+    return `<li data-id="${esc(f.id)}" class="${cls}" title="Double-click to zoom">
       <span class="dot" style="background:${p.color}"></span>
-      <span class="name">${esc(p.name)}</span>
-      <span class="val">${esc(metricText(f))}</span></li>`;
+      <span class="name"${renamable ? ' title="Double-click to rename"' : ''}>${esc(p.name)}</span>
+      <span class="val">${esc(metricText(f))}</span>
+      ${READONLY ? '' : `<button type="button" class="vis" data-vis aria-pressed="${p.hidden ? 'false' : 'true'}" title="${p.hidden ? 'Hidden. Click to show on the map' : 'Hide on the map'}" aria-label="${p.hidden ? 'Show' : 'Hide'} ${esc(p.name)} on the map">${p.hidden ? EYE_OFF : EYE}</button>`}</li>`;
   }).join('');
   const t = totals();
   const stats = [];
@@ -1075,6 +1106,48 @@ function renderList() {
   $('#totals').innerHTML = stats.join('');
 }
 const stat = (b, s) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`;
+const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.5-.6 4.9-1.4M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+
+/** Show or hide one object on the map (it stays in the list, the totals and exports). */
+function setHidden(id, hidden) {
+  const f = byId(id);
+  if (!f || READONLY || Boolean(f.properties.hidden) === hidden) return;
+  pushUndo();
+  if (hidden) f.properties.hidden = true; else delete f.properties.hidden;
+  changed({ ids: [id] });
+  sync3d();
+}
+
+/** Rename in place in the list: Enter or leaving the field saves, Escape cancels. */
+function renameInList(li) {
+  const f = byId(li.dataset.id), span = li.querySelector('.name');
+  if (!f || READONLY || f.properties.kind === 'text' || !span || span.querySelector('input')) return;
+  const input = document.createElement('input');
+  input.className = 'input rename';
+  input.maxLength = 200;
+  input.value = f.properties.name;
+  input.setAttribute('aria-label', 'Name');
+  span.replaceChildren(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return; done = true;
+    const name = input.value.trim();
+    if (save && name && name !== f.properties.name) {
+      pushUndo();
+      f.properties.name = name;
+      changed({ ids: [f.id] });
+    } else renderList();
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // keep map shortcuts (Delete, Escape) away from the field
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  for (const ev of ['click', 'dblclick']) input.addEventListener(ev, (e) => e.stopPropagation());
+}
 function metricText(f) {
   const p = f.properties, m = p.metrics;
   if (p.kind === 'distance') return fmtL(m.lengthM);
@@ -1392,7 +1465,7 @@ function renderInspector() {
 
   let body = `
     <div class="insp-head">
-      ${k === 'text' ? '<span class="insp-title">Text box</span>' : `<input class="input" id="i-name" value="${esc(p.name)}" maxlength="200" ${ro} aria-label="Name">`}
+      ${k === 'text' ? '<span class="insp-title">Text box</span>' : `<input class="input" id="i-name" value="${esc(p.name)}" maxlength="200" ${ro} aria-label="${TITLED.has(k) ? 'Title' : 'Name'}"${TITLED.has(k) ? ' placeholder="Title" title="Title: shown on the map when Show title is on"' : ''}>`}
       <span class="kind">${KIND_LABEL[k]}</span>
     </div>
     ${READONLY ? '' : `<div class="swatches">${PALETTE.map((c) => `<button type="button" class="swatch${c === p.color ? ' on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div>`}
@@ -1461,8 +1534,14 @@ function renderInspector() {
     body += `<div class="field"><label>Measure</label><button type="button" class="btn sm toggle-btn${p.showMeasurements ? ' on' : ''}" data-act="measurements" aria-pressed="${p.showMeasurements ? 'true' : 'false'}" ${ro}
       title="Keep ${k === 'drawing' ? 'the length' : k === 'reference' && p.reference.shape === 'circle' ? 'the diameter' : 'every side length'} on the map, even when not selected">${p.showMeasurements ? '✓ Showing measurements' : 'Show measurements'}</button></div>`;
   }
-  if (k !== 'text' && k !== 'drawing') {
-    body += `<div class="field"><label>Label</label><label class="toggle small" title="Hide just this label; the Labels switch hides them all"><input type="checkbox" id="i-showlbl" ${p.showLabel !== false ? 'checked' : ''} ${ro}> Show on map</label></div>`;
+  body += `<div class="field"><label>Map</label><label class="toggle small" title="Hide this object on the map. It stays in the list, totals and exports, and shows while selected."><input type="checkbox" id="i-visible" ${p.hidden ? '' : 'checked'} ${ro}> Show on map</label></div>`;
+  if (TITLED.has(k)) {
+    const titleTip = `Show the name (edit it at the top) as a title on the map${LABEL_NOUN[k] ? `, separate from the ${LABEL_NOUN[k]} label` : ''}`;
+    body += `<div class="field"><label>Title</label><label class="toggle small" title="${titleTip}"><input type="checkbox" id="i-showtitle" ${titleShown(p) ? 'checked' : ''} ${ro}> Show title</label></div>`;
+  }
+  if (LABEL_NOUN[k]) {
+    const lblTip = `The ${LABEL_NOUN[k]} tag on the map. Hide just this one; the Labels switch hides them all.`;
+    body += `<div class="field"><label>Label</label><label class="toggle small" title="${lblTip}"><input type="checkbox" id="i-showlbl" ${p.showLabel !== false ? 'checked' : ''} ${ro}> Show ${LABEL_NOUN[k]}</label></div>`;
   }
   body += `
     <div class="field" style="align-items:start"><label>Notes</label><textarea id="i-notes" rows="2" maxlength="5000" ${ro}>${esc(p.notes)}</textarea></div>
@@ -1528,7 +1607,11 @@ function bindInspector() {
   box.addEventListener('input', (e) => {
     const t = e.target;
     switch (t.id) {
-      case 'i-name': return edit((f, p) => { p.name = t.value; });
+      case 'i-name': return edit((f, p) => {
+        p.name = t.value;
+        const cb = $('#i-showtitle');
+        if (cb) cb.checked = titleShown(p); // the automatic default follows the name
+      });
       case 'i-notes': return edit((f, p) => { p.notes = t.value; });
       case 'i-text': return edit((f, p) => { p.text = t.value.slice(0, 1000); p.name = textName(p.text); });
       case 'i-fs': $('#i-fs-v').textContent = `${t.value}px`; return edit((f, p) => { p.style.size = Number(t.value); });
@@ -1562,6 +1645,11 @@ function bindInspector() {
       updateHint();
     } else if (t.id === 'i-showlbl') {
       edit((f, p) => { if (t.checked) delete p.showLabel; else p.showLabel = false; });
+    } else if (t.id === 'i-showtitle') {
+      edit((f, p) => { p.showTitle = t.checked; });
+    } else if (t.id === 'i-visible') {
+      edit((f, p) => { if (t.checked) delete p.hidden; else p.hidden = true; }, { rerender: true });
+      sync3d();
     } else if (t.id === 'i-box') {
       edit((f, p) => { p.style.box = t.checked; });
     } else if (t.id === 'i-ll') {
@@ -1725,9 +1813,9 @@ async function doSearch(q) {
   u.searchParams.set('access_token', mapConfig.accessToken);
   let places;
   try {
-    const res = await fetch(u);
+    const res = await fetch(viaProxy(u.toString()), mapConfig.proxy ? { headers: proxyHeaders() } : undefined);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    places = (await res.json()).features || [];
+    places =(await res.json()).features || [];
   } catch (e) {
     return toast(`Search failed: ${e.message}`, true);
   }
@@ -2312,12 +2400,15 @@ async function openSite(id) {
   try { loadSite(await api('GET', `/sites/${encodeURIComponent(id)}`)); } catch (e) { toast(`Could not open site: ${e.message}`, true); }
 }
 function newSite() {
-  if (state.dirty && state.features.length && !confirm('Discard unsaved changes?')) return;
+  if (state.dirty && state.features.length && !confirm('Discard unsaved changes?')) return false;
   const u = new URL(location.href);
   u.searchParams.delete('site');
   history.replaceState(null, '', u);
   loadSite({ ...blankSite(), features: { features: [] } }, { keepView: true });
   ls.del('litemap:draft');
+  if (!READONLY) { const name = $('#site-name'); name.focus(); name.select(); }
+  toast('New site started. Name it, then search for the address.');
+  return true;
 }
 async function showSites() {
   const dlg = $('#sites-dialog');
@@ -2349,6 +2440,7 @@ async function showSites() {
     }
   };
   $('#sites-filter').oninput = debounce(render, 250);
+  $('#sites-new').onclick = () => { dlg.close(); if (!newSite()) dlg.showModal(); };
   dlg.showModal();
   render();
 }
@@ -2463,6 +2555,8 @@ function emitChangeSoon() {
 }
 function bindMessages() {
   window.addEventListener('message', async (e) => {
+    // Only the embedding page may drive the map: never an opener, popup or other window.
+    if (window.parent === window || e.source !== window.parent) return;
     if (PARENT_ORIGIN !== '*' && e.origin !== PARENT_ORIGIN) return;
     const m = e.data;
     if (!m || typeof m.type !== 'string' || !m.type.startsWith('litemap:')) return;
@@ -2517,6 +2611,7 @@ function bindChrome() {
   $('#btn-fit').onclick = () => zoomTo(state.features);
   $('#btn-save').onclick = save;
   $('#btn-sites').onclick = showSites;
+  $('#btn-new').onclick = () => newSite();
   $('#units').onclick = (e) => { const u = e.target.closest('[data-units]')?.dataset.units; if (u) setUnits(u); };
   $('#map-type').onchange = (e) => {
     setMapType(e.target.value);
@@ -2560,8 +2655,18 @@ function bindChrome() {
   };
   $('#catalog-list').onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-obj],[data-model]')) { e.preventDefault(); e.target.click(); } };
 
-  $('#feature-list').addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li) select(li.dataset.id); });
-  $('#feature-list').addEventListener('dblclick', (e) => { const li = e.target.closest('li[data-id]'); if (li) zoomTo([byId(li.dataset.id)]); });
+  $('#feature-list').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (!li) return;
+    if (e.target.closest('[data-vis]')) { setHidden(li.dataset.id, !byId(li.dataset.id)?.properties.hidden); return; }
+    select(li.dataset.id);
+  });
+  $('#feature-list').addEventListener('dblclick', (e) => {
+    const li = e.target.closest('li[data-id]');
+    if (!li || e.target.closest('[data-vis]')) return;
+    if (e.target.closest('.name') && !READONLY && byId(li.dataset.id)?.properties.kind !== 'text') renameInList(li);
+    else zoomTo([byId(li.dataset.id)]);
+  });
 
   $('#file-input').onchange = (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   document.addEventListener('dragover', (e) => { if (!READONLY) e.preventDefault(); });
@@ -2627,6 +2732,18 @@ function showSetup(err) {
   </div>`;
 }
 
+// With the server's Mapbox proxy on, Mapbox requests go to our own origin and the
+// server adds the real token; the browser only ever holds a placeholder.
+const MAPBOX_HOST = /^https:\/\/(api|events|(?:[a-d]\.)?tiles)\.mapbox\.com\//;
+function viaProxy(url) {
+  if (!mapConfig?.proxy || !MAPBOX_HOST.test(url)) return url;
+  const u = new URL(url);
+  u.searchParams.delete('access_token');
+  const host = u.hostname === 'events.mapbox.com' ? 'events' : 'api'; // tiles.mapbox.com/v4 == api.mapbox.com/v4
+  return `${location.origin}${mapConfig.proxy}/${host}${u.pathname}${u.search}`;
+}
+const proxyHeaders = () => (state.apiKey ? { 'X-API-Key': state.apiKey } : {});
+
 async function initMap() {
   if (map) return;
   if (!window.mapboxgl) return showSetup({ message: 'Could not load Mapbox GL JS from api.mapbox.com. Check your network or content blockers.' });
@@ -2638,6 +2755,10 @@ async function initMap() {
     return showSetup(e);
   }
   mapboxgl.accessToken = mapConfig.accessToken;
+  // Proxy mode: every Mapbox GL request (styles, tiles, fonts and the map-session call that
+  // bypasses transformRequest) goes to our server. A non-Mapbox base URL also turns off
+  // direct telemetry to events.mapbox.com.
+  if (mapConfig.proxy) mapboxgl.baseApiUrl = `${location.origin}${mapConfig.proxy}/api`;
   const lastView = !EMBED && ls.get('litemap:view');
   map = new mapboxgl.Map({
     container: 'map',
@@ -2651,6 +2772,12 @@ async function initMap() {
     touchPitch: false,
     doubleClickZoom: false,
     attributionControl: true,
+    ...(mapConfig.proxy ? {
+      transformRequest: (url) => {
+        const u = viaProxy(url);
+        return u.startsWith(`${location.origin}${mapConfig.proxy}/`) ? { url: u, headers: proxyHeaders() } : { url };
+      },
+    } : {}),
   });
   map._lmStyle = state.mapType;
   map.addControl(new mapboxgl.NavigationControl({ visualizePitch: false }), 'top-right');

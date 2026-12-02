@@ -20,6 +20,9 @@ export function loadConfig(env = process.env) {
       // Token for server-side geocoding/static images. Defaults to the public token;
       // set separately if the public token is URL-restricted.
       serverToken: env.MAPBOX_SERVER_TOKEN || token,
+      // MAPBOX_PROXY=1: route all browser Mapbox traffic through this server so the
+      // token is never sent to browsers (see server/mapbox-proxy.js).
+      proxy: ['1', 'true', 'on'].includes(String(env.MAPBOX_PROXY ?? '').toLowerCase()),
     },
     // Fill each site's address from its location (Mapbox reverse geocoding) when none is typed in.
     autoAddress: !['0', 'false', 'off'].includes(String(env.LITEMAP_AUTO_ADDRESS ?? '').toLowerCase()),

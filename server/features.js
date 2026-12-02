@@ -122,6 +122,10 @@ export function normalizeFeature(input, index = 0) {
   if (p.showLabel === false && kind !== 'text') props.showLabel = false;
   if (p.showMeasurements != null && typeof p.showMeasurements !== 'boolean') bad('properties.showMeasurements must be a boolean');
   if (p.showMeasurements === true && ['distance', 'area', 'reference', 'drawing'].includes(kind)) props.showMeasurements = true;
+  if (p.showTitle != null && typeof p.showTitle !== 'boolean') bad('properties.showTitle must be a boolean');
+  if (typeof p.showTitle === 'boolean' && kind !== 'text') props.showTitle = p.showTitle;
+  if (p.hidden != null && typeof p.hidden !== 'boolean') bad('properties.hidden must be a boolean');
+  if (p.hidden === true) props.hidden = true;
   const data = jsonBlob(p.data, 'properties.data');
   if (data) props.data = data;
 

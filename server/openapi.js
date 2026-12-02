@@ -428,6 +428,8 @@ export function buildOpenApi(serverUrl) {
             color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
             notes: { type: 'string', maxLength: 5000 },
             showLabel: { type: 'boolean', default: true, description: 'Set `false` to hide the map label of this feature even when labels are on. Omitted when true.' },
+            showTitle: { type: 'boolean', description: 'Every kind except text: show `name` as a title on the map, separate from the label (length, area or size). When omitted, objects and pins show it (unless `showLabel` is false, for older sites), and distances, areas and drawings show it once the name is not an automatic one like "Distance 3". Ignored on text boxes.' },
+            hidden: { type: 'boolean', default: false, description: 'Set `true` to keep the feature in the site but not draw it on the map (or in snapshots). Omitted when false.' },
             showMeasurements: { type: 'boolean', default: false, description: 'Set `true` to keep side lengths (areas, distances, rectangular objects), the diameter (circles) or the path length (drawings) on the map even when the feature is not selected. Omitted when false.' },
             reference: ref('ReferenceParams'),
             data: { type: 'object', description: 'Free-form integration data (<= 16 KB), stored and returned unchanged.' },
