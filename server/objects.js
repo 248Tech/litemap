@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { newId } from './store.js';
+import { writeDurable, readDurable, WriteChain } from './durable.js';
 import { HttpError } from './features.js';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -56,25 +57,29 @@ export class ObjectLibrary {
     this.dir = path.join(dataDir, 'objects');
     this.file = path.join(dataDir, 'objects.json');
     this.items = new Map();
-    this.chain = Promise.resolve();
+    this.writes = new WriteChain();
+    this.protectBackup = false;
   }
 
   async load() {
     await fs.mkdir(this.dir, { recursive: true });
-    try {
-      for (const o of JSON.parse(await fs.readFile(this.file, 'utf8')).objects || []) this.items.set(o.id, o);
-    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const { data, recovered } = await readDurable(this.file, 'objects.json');
+    for (const o of data?.objects || []) this.items.set(o.id, o);
+    this.protectBackup = recovered;
     return this;
   }
 
+  /** Snapshot taken when the write runs; a failure rejects this call only, later writes still go through. */
   persist() {
-    const snap = JSON.stringify({ version: 1, objects: [...this.items.values()] });
-    this.chain = this.chain.then(async () => {
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      await fs.writeFile(tmp, snap);
-      await fs.rename(tmp, this.file);
+    return this.writes.run(async () => {
+      await writeDurable(this.file, JSON.stringify({ version: 1, objects: [...this.items.values()] }), { keepBackup: !this.protectBackup });
+      this.protectBackup = false;
     });
-    return this.chain;
+  }
+
+  /** Run persist(); if it fails, undo the in-memory change with `rollback` and rethrow. */
+  async commit(rollback) {
+    try { await this.persist(); } catch (e) { rollback(); throw e; }
   }
 
   list() { return [...this.items.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
@@ -97,28 +102,34 @@ export class ObjectLibrary {
       format: img.ext, contentType: TYPES[img.ext], pixelWidth: img.width, pixelHeight: img.height, bytes: buf.length,
       createdAt: now, updatedAt: now,
     };
-    await fs.writeFile(path.join(this.dir, `${o.id}.${o.format}`), buf);
+    const imgFile = path.join(this.dir, `${o.id}.${o.format}`);
+    await fs.writeFile(imgFile, buf);
     this.items.set(o.id, o);
-    await this.persist();
+    try { await this.commit(() => this.items.delete(o.id)); } catch (e) {
+      await fs.rm(imgFile, { force: true }).catch(() => {});
+      throw e;
+    }
     return o;
   }
 
   async update(id, body) {
     const o = this.get(id);
     if (body == null || typeof body !== 'object' || Array.isArray(body)) bad('body must be a JSON object');
+    const before = { ...o };
     if ('name' in body) o.name = name(body.name) || o.name;
     if ('width' in body) o.width = dim(body.width, 'width', true);
     if ('length' in body) o.length = dim(body.length, 'length', true);
     o.updatedAt = new Date().toISOString();
-    await this.persist();
+    await this.commit(() => this.items.set(id, before));
     return o;
   }
 
   async remove(id) {
     const o = this.get(id);
     this.items.delete(id);
+    await this.commit(() => this.items.set(id, o));
+    // the metadata is gone first, so a failed write never leaves a listed object without its image
     await fs.rm(path.join(this.dir, `${o.id}.${o.format}`), { force: true });
-    await this.persist();
   }
 
   async read(id) {

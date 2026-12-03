@@ -258,3 +258,114 @@ test('static UI is served', async () => {
   assert.match(await r.text(), /LiteMap/);
   assert.equal((await fetch(`${base}/../server/config.js`)).status, 404);
 });
+
+/* ------------------------------------------------ concurrency & If-Match */
+const mkSite = async (name = 'cc') => (await call('POST', '/api/v1/sites', { name })).body;
+const callH = async (method, p, body, headers = {}) => {
+  const res = await fetch(base + p, {
+    method, headers: { 'Content-Type': 'application/json', 'X-API-Key': KEY, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+};
+
+test('If-Match: a stale value is a 409 conflict; no header keeps the old behaviour', async () => {
+  const s = await mkSite('ifmatch');
+  const stale = s.updatedAt;
+  const ok = await callH('PATCH', `/api/v1/sites/${s.id}`, { name: 'one' }, { 'If-Match': stale });
+  assert.equal(ok.status, 200);
+  assert.notEqual(ok.body.updatedAt, stale, 'updatedAt always moves forward');
+  const patchStale = await callH('PATCH', `/api/v1/sites/${s.id}`, { name: 'two' }, { 'If-Match': stale });
+  assert.equal(patchStale.status, 409);
+  assert.equal(patchStale.body.error.code, 'conflict');
+  assert.ok(patchStale.body.error.message);
+  const putStale = await callH('PUT', `/api/v1/sites/${s.id}`, { name: 'three' }, { 'If-Match': stale });
+  assert.equal(putStale.status, 409);
+  assert.equal(putStale.body.error.code, 'conflict');
+  assert.equal((await call('GET', `/api/v1/sites/${s.id}`)).body.name, 'one', 'rejected writes change nothing');
+  const putFresh = await callH('PUT', `/api/v1/sites/${s.id}`, { name: 'four' }, { 'If-Match': ok.body.updatedAt });
+  assert.equal(putFresh.status, 200);
+  assert.equal((await call('PUT', `/api/v1/sites/${s.id}`, { name: 'five' })).status, 200, 'absent header: unconditional');
+  assert.equal((await call('PATCH', `/api/v1/sites/${s.id}`, { name: 'six' })).status, 200);
+});
+
+test('a PATCH racing feature POSTs does not lose a feature', async () => {
+  const s = await mkSite('race');
+  const pt = { type: 'Feature', geometry: { type: 'Point', coordinates: [-94.5, 39.1] }, properties: {} };
+  const out = await Promise.all([
+    call('PATCH', `/api/v1/sites/${s.id}`, { name: 'renamed' }),
+    ...Array.from({ length: 5 }, () => call('POST', `/api/v1/sites/${s.id}/features`, pt)),
+  ]);
+  assert.ok(out.every((r) => r.status === 200 || r.status === 201));
+  const got = (await call('GET', `/api/v1/sites/${s.id}`)).body;
+  assert.equal(got.name, 'renamed');
+  assert.equal(got.features.features.length, 5);
+});
+
+test('DELETE during a slow PUT leaves the site deleted (the PUT gets 404)', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'litemap-race-'));
+  let release; const gate = new Promise((r) => { release = r; });
+  let started; const reached = new Promise((r) => { started = r; });
+  const app = await createApp(loadConfig({ DATA_DIR: d, MAPBOX_TOKEN: TOKEN }), {
+    reverseGeocode: async () => { started(); await gate; return '1 Slow St'; },
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const b = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const j = (m, p, body) => fetch(b + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    const id = 'racesite';
+    await app.store.put({
+      id, name: 'del', description: '', tags: [], metadata: {}, units: 'imperial', features: [], address: 'x', addressAuto: false,
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    // PUT without an address and with a view: the automatic lookup is the slow await
+    const slow = j('PUT', `/api/v1/sites/${id}`, { name: 'del2', address: '', view: { center: [-70, 40] } });
+    await reached;
+    assert.equal((await j('DELETE', `/api/v1/sites/${id}`)).status, 204);
+    release();
+    assert.equal((await slow).status, 404);
+    assert.equal((await j('GET', `/api/v1/sites/${id}`)).status, 404);
+    assert.equal(app.store.get(id), null);
+  } finally { release(); app.server.close(); await fs.rm(d, { recursive: true, force: true }); }
+});
+
+test('a failed disk write is a 500 and leaves the site unchanged; the next write works', async () => {
+  const s = await mkSite('failwrite');
+  const realFs = (await import('node:fs/promises')).default;
+  const real = realFs.rename; let n = 0;
+  realFs.rename = async (...a) => { if (n++ === 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); return real(...a); };
+  const logged = []; const realErr = console.error; console.error = (...a) => logged.push(a); // the server logs unexpected 500s
+  try {
+    const bad = await call('PATCH', `/api/v1/sites/${s.id}`, { name: 'nope' });
+    assert.equal(logged.length, 1);
+    assert.equal(bad.status, 500);
+    assert.equal((await call('GET', `/api/v1/sites/${s.id}`)).body.name, 'failwrite');
+    assert.equal((await call('PATCH', `/api/v1/sites/${s.id}`, { name: 'yes' })).status, 200);
+  } finally { realFs.rename = real; console.error = realErr; }
+});
+
+test('the startup address backfill never reverts a concurrent edit or resurrects a deleted site', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'litemap-backfill-'));
+  const mk = (id) => ({ id, name: id, description: '', tags: [], metadata: {}, units: 'imperial', view: { center: [-83, 42.5] }, features: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' });
+  await fs.writeFile(path.join(d, 'sites.json'), JSON.stringify({ version: 1, sites: [mk('edited'), mk('removed')] }));
+  let release; const gate = new Promise((r) => { release = r; });
+  let lookingUp; const both = new Promise((r) => { lookingUp = r; });
+  const app = await createApp(loadConfig({ DATA_DIR: d, MAPBOX_TOKEN: TOKEN }), {
+    reverseGeocode: async () => { lookingUp(); await gate; return '9 Backfill Rd'; },
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const b = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    await both; // the backfill is now waiting inside its first lookup
+    const j = (m, p, body) => fetch(b + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    // whichever site the backfill is on, edit one and delete the other, mid-lookup
+    assert.equal((await j('PATCH', '/api/v1/sites/edited', { name: 'Edited by user', address: 'Typed St' })).status, 200);
+    assert.equal((await j('DELETE', '/api/v1/sites/removed')).status, 204);
+    release();
+    await app.addressBackfill;
+    assert.equal(app.store.get('removed'), null, 'deleted site stays deleted');
+    assert.equal(app.store.get('edited').name, 'Edited by user');
+    assert.equal(app.store.get('edited').address, 'Typed St');
+  } finally { release(); app.server.close(); await fs.rm(d, { recursive: true, force: true }); }
+});

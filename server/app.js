@@ -112,6 +112,37 @@ export async function createApp(cfg, deps = {}) {
   };
   const touch = (site) => { site.updatedAt = new Date().toISOString(); return site; };
 
+  /** True when an If-Match header (a bare or quoted updatedAt, or *) names the site's current version. */
+  const matches = (site, header) => {
+    const h = String(header).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
+    return h === '*' || h === site.updatedAt;
+  };
+  const checkIfMatch = (site, header) => {
+    if (header == null || header === '') return;
+    if (!matches(site, header)) throw new HttpError(409, 'conflict', 'This site changed since you loaded it (If-Match does not match its updatedAt). Re-read it and try again.');
+  };
+
+  /**
+   * Read-modify-write one site without lost updates. `build(base)` returns the replacement site and
+   * may await (address lookup); sites are never mutated in place. After every await the site is
+   * re-read: if it is gone the request is a 404 (a deleted site is never resurrected); if it was
+   * replaced meanwhile, `If-Match` callers get a 409 and everyone else rebuilds from the new
+   * version. The check and the put happen in the same synchronous step.
+   */
+  async function updateSite(id, ifMatch, build) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const base = getSite(id);
+      checkIfMatch(base, ifMatch);
+      const site = await build(base);
+      const cur = getSite(id);
+      if (cur !== base) { checkIfMatch(cur, ifMatch); continue; }
+      if (site.updatedAt <= base.updatedAt) site.updatedAt = new Date(Date.parse(base.updatedAt) + 1).toISOString(); // If-Match tokens never repeat
+      await store.put(site);
+      return site;
+    }
+    throw new HttpError(409, 'conflict', 'This site is being changed by other requests. Try again.');
+  }
+
   /**
    * Fill in an automatic address from the site's location. Best-effort: a lookup
    * failure never fails the request, and a typed-in (manual) address is never replaced.
@@ -135,7 +166,11 @@ export async function createApp(cfg, deps = {}) {
     for (const s of store.list()) {
       if (s.address || s.addressAuto === false) continue;
       const live = store.get(s.id);
-      if (live && await ensureAddress(live)) await store.put(live);
+      if (!live) continue;
+      const draft = { ...live };
+      if (!(await ensureAddress(draft))) continue;
+      if (store.get(s.id) !== live) continue; // edited or deleted while we looked it up: their version wins
+      await store.put(draft);
     }
   })().catch(() => {});
 
@@ -407,22 +442,26 @@ export async function createApp(cfg, deps = {}) {
   route('GET', '/api/v1/sites/:id', (req, _res, { params }) => withLinks(req, presentSite(getSite(params.id))));
 
   route('PUT', '/api/v1/sites/:id', async (req, _res, { params }) => {
-    const existing = getSite(params.id);
+    getSite(params.id);
     const body = await readJson(req);
-    const { name, address, addressAuto, addressPoint } = existing; // the address survives a PUT that leaves it out
-    const fields = normalizeSiteFields(body, { name, address, addressAuto, addressPoint });
-    const site = touch({ ...fields, id: existing.id, createdAt: existing.createdAt });
-    await ensureAddress(site);
-    await store.put(site);
+    const site = await updateSite(params.id, req.headers['if-match'], async (existing) => {
+      const { name, address, addressAuto, addressPoint } = existing; // the address survives a PUT that leaves it out
+      const fields = normalizeSiteFields(body, { name, address, addressAuto, addressPoint });
+      const next = touch({ ...fields, id: existing.id, createdAt: existing.createdAt });
+      await ensureAddress(next);
+      return next;
+    });
     return withLinks(req, presentSite(site));
   });
 
   route('PATCH', '/api/v1/sites/:id', async (req, _res, { params }) => {
-    const existing = getSite(params.id);
+    getSite(params.id);
     const body = await readJson(req);
-    const site = touch(normalizeSiteFields(body, existing));
-    await ensureAddress(site);
-    await store.put(site);
+    const site = await updateSite(params.id, req.headers['if-match'], async (existing) => {
+      const next = touch(normalizeSiteFields(body, existing));
+      await ensureAddress(next);
+      return next;
+    });
     return withLinks(req, presentSite(site));
   });
 
@@ -435,12 +474,14 @@ export async function createApp(cfg, deps = {}) {
   route('GET', '/api/v1/sites/:id/features', (_req, _res, { params }) => ({ type: 'FeatureCollection', features: getSite(params.id).features }));
 
   route('POST', '/api/v1/sites/:id/features', async (req, res, { params }) => {
-    const site = getSite(params.id);
+    getSite(params.id);
     const body = await readJson(req);
-    const f = normalizeFeature(body, site.features.length);
-    if (site.features.some((x) => x.id === f.id)) f.id = newId(6);
-    site.features.push(f);
-    await store.put(touch(site));
+    let f;
+    await updateSite(params.id, undefined, (site) => {
+      f = normalizeFeature(body, site.features.length);
+      if (site.features.some((x) => x.id === f.id)) f.id = newId(6);
+      return touch({ ...site, features: [...site.features, f] });
+    });
     res.statusCode = 201;
     return f;
   });
@@ -452,18 +493,24 @@ export async function createApp(cfg, deps = {}) {
 
   route('PUT', '/api/v1/sites/:id/features/:fid', async (req, _res, { params }) => {
     const site = getSite(params.id);
-    const i = getFeature(site, params.fid);
+    getFeature(site, params.fid);
     const body = await readJson(req);
-    const f = normalizeFeature({ ...body, id: params.fid }, i);
-    site.features[i] = f;
-    await store.put(touch(site));
+    let f;
+    await updateSite(params.id, undefined, (cur) => {
+      const i = getFeature(cur, params.fid);
+      f = normalizeFeature({ ...body, id: params.fid }, i);
+      return touch({ ...cur, features: cur.features.map((x, j) => (j === i ? f : x)) });
+    });
     return f;
   });
 
   route('DELETE', '/api/v1/sites/:id/features/:fid', async (_req, res, { params }) => {
     const site = getSite(params.id);
-    site.features.splice(getFeature(site, params.fid), 1);
-    await store.put(touch(site));
+    getFeature(site, params.fid);
+    await updateSite(params.id, undefined, (cur) => {
+      const i = getFeature(cur, params.fid);
+      return touch({ ...cur, features: cur.features.filter((_, j) => j !== i) });
+    });
     res.writeHead(204).end();
   });
 
