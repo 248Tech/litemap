@@ -335,13 +335,15 @@ const segSegDist = (a, b, c, d) =>
 function preparePolygon(rings) {
   const edges = [];
   for (const r of rings) for (let i = 0; i < r.length; i++) edges.push([r[i], r[(i + 1) % r.length]]);
+  // per-edge bounding boxes let containedSlack skip the (many) edges nowhere near a candidate footprint
+  const boxes = edges.map(([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
   const inside = (p) => pointInRing(p, rings[0]) && !rings.slice(1).some((h) => pointInRing(p, h));
   const edgeDist = (p) => {
     let m = Infinity;
     for (const [a, b] of edges) { const d = pointSegDist(p, a, b); if (d < m) m = d; }
     return m;
   };
-  return { rings, edges, inside, edgeDist };
+  return { rings, edges, boxes, inside, edgeDist };
 }
 
 /**
@@ -352,7 +354,15 @@ function containedSlack(corners, P, wantSlack = true) {
   for (const c of corners) if (!P.inside(c)) return -1;
   const n = corners.length;
   let slack = Infinity;
-  for (const [a, b] of P.edges) {
+  let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+  for (const [x, y] of corners) { if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y; }
+  for (let k = 0; k < P.edges.length; k++) {
+    const [a, b] = P.edges[k];
+    const [bx0, by0, bx1, by1] = P.boxes[k];
+    // Gap between the edge's box and the footprint's box lower-bounds their distance: a disjoint
+    // edge can neither cross the footprint nor be nearer than the current slack.
+    const gap = Math.hypot(Math.max(bx0 - cx1, cx0 - bx1, 0), Math.max(by0 - cy1, cy0 - by1, 0));
+    if (gap > 0 && (!wantSlack || gap >= slack)) continue;
     for (let i = 0; i < n; i++) {
       const c = corners[i], d = corners[(i + 1) % n];
       if (segsIntersect(a, b, c, d)) return -1;
@@ -487,12 +497,13 @@ const scaled = (o, s) => ({
  * neighbours sit 2×clearance apart. Returns { count, rotation, centers }.
  */
 export function packFootprints(polygon, opts) {
-  const { shape = 'rect', width, clearance = 0, maxCells = 40000 } = opts;
+  const { shape = 'rect', width, clearance = 0, maxCells = 40000, maxWork = Infinity } = opts; // maxWork: cap on cells x phases x edges (a server guard against event-loop stalls)
   const length = shape === 'circle' ? width : opts.length ?? width;
   const { frame, rings } = polygonXY(polygon);
   const W = width + 2 * clearance, L = length + 2 * clearance;
   const angles = opts.rotation != null ? [opts.rotation] : shape === 'circle' ? [0] : [...new Set([0, 90, ...edgeAngles(rings[0], 6)])];
   let best = { count: 0, rotation: angles[0], cells: [] };
+  let work = 0;
 
   for (const a of angles) {
     const t = a * D2R;
@@ -504,6 +515,12 @@ export function packFootprints(polygon, opts) {
     const nu = Math.floor((u1 - u0) / W) + 1, nv = Math.floor((v1 - v0) / L) + 1;
     if (nu * nv > maxCells) {
       const err = new Error(`Too many cells to evaluate (${nu * nv}); the object is very small relative to the area.`);
+      err.code = 'too_many_cells';
+      throw err;
+    }
+    work += nu * nv * 9 * P.edges.length;
+    if (work > maxWork) {
+      const err = new Error('This area is too complex to pack: simplify the outline or use a larger object.');
       err.code = 'too_many_cells';
       throw err;
     }

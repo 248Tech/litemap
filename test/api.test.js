@@ -411,3 +411,119 @@ test('If-Match accepts a comma-separated list and *; CORS allows the header', as
   const pre = await fetch(`${base}/api/v1/sites/${s.id}`, { method: 'OPTIONS', headers: { Origin: 'http://x.test' } });
   assert.match(pre.headers.get('access-control-allow-headers') || '', /If-Match/);
 });
+
+/* ------------------------------------------------------------ input hardening */
+
+test('null and array JSON bodies are 400, not 500, on every body-reading analysis route', async () => {
+  for (const p of ['/api/v1/measure', '/api/v1/fit', '/api/v1/footprint', '/api/v1/pack', '/api/v1/imagery/skyfi/archives']) {
+    for (const body of [null, []]) {
+      const r = await call('POST', p, body);
+      assert.equal(r.status, 400, `${p} ${JSON.stringify(body)}`);
+      assert.equal(r.body.error.code, 'invalid_request');
+    }
+  }
+});
+
+test('malformed percent-escapes are 400 in route parameters and static paths', async () => {
+  const a = await call('GET', '/api/v1/sites/%E0');
+  assert.equal(a.status, 400);
+  assert.equal(a.body.error.code, 'invalid_request');
+  const b = await fetch(`${base}/%E0`);
+  assert.equal(b.status, 400);
+  assert.equal((await b.json()).error.code, 'invalid_request');
+});
+
+test('/fit and /pack reject a non-numeric rotation and over-complex polygons', async () => {
+  const lot = square(C, 100, 100);
+  const dims = { templateId: 'tent-40x80' };
+  for (const rotation of ['abc', {}, [1, 2], 'NaN']) {
+    const r = await call('POST', '/api/v1/fit', { polygon: lot, ...dims, rotation });
+    assert.equal(r.status, 400, JSON.stringify(rotation));
+  }
+  assert.equal((await call('POST', '/api/v1/fit', { polygon: lot, ...dims, rotation: 30 })).status, 200);
+  assert.equal((await call('POST', '/api/v1/pack', { polygon: lot, ...dims, rotation: 'abc' })).status, 400);
+
+  const ring = (n) => {
+    const pts = Array.from({ length: n }, (_, i) => [C[0] + 0.001 * Math.cos((2 * Math.PI * i) / n), C[1] + 0.001 * Math.sin((2 * Math.PI * i) / n)]);
+    return { type: 'Polygon', coordinates: [[...pts, pts[0]]] };
+  };
+  for (const route of ['fit', 'pack']) {
+    const big = await call('POST', `/api/v1/${route}`, { polygon: ring(501), ...dims });
+    assert.equal(big.status, 400, route);
+    assert.match(big.body.error.message, /500/);
+  }
+  // storage keeps its own, larger vertex cap
+  const stored = await call('POST', '/api/v1/sites', { name: 'Detailed', features: [{ type: 'Feature', geometry: ring(600), properties: { kind: 'area' } }] });
+  assert.equal(stored.status, 201);
+});
+
+test('a bad SkyFi date is 400, not 500', async () => {
+  const d2 = await fs.mkdtemp(path.join(os.tmpdir(), 'litemap-'));
+  const { server: s2 } = await createApp(loadConfig({ DATA_DIR: d2, SKYFI_API_KEY: 'sk-test', LITEMAP_AUTO_ADDRESS: '0' }));
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${s2.address().port}/api/v1/imagery/skyfi/archives`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ polygon: square(C, 50, 50), fromDate: 'not-a-date' }),
+    });
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error.code, 'invalid_request');
+  } finally { s2.close(); await fs.rm(d2, { recursive: true, force: true }); }
+});
+
+test('HEAD works like GET without a body', async () => {
+  const h = await fetch(`${base}/api/v1/health`, { method: 'HEAD' });
+  assert.equal(h.status, 200);
+  assert.equal(await h.text(), '');
+  assert.match(h.headers.get('content-type'), /json/);
+  assert.equal((await fetch(`${base}/openapi.json`, { method: 'HEAD' })).status, 200);
+  const s = await call('POST', '/api/v1/sites', { name: 'Headed', view: { center: C, zoom: 17 } });
+  const withKey = await fetch(`${base}/api/v1/sites/${s.body.id}`, { method: 'HEAD', headers: { 'X-API-Key': KEY } });
+  assert.equal(withKey.status, 200);
+  assert.equal((await fetch(`${base}/api/v1/sites/${s.body.id}`, { method: 'HEAD' })).status, 401);
+  assert.equal((await fetch(`${base}/api/v1/measure`, { method: 'HEAD', headers: { 'X-API-Key': KEY } })).status, 405);
+});
+
+test('a 413 tells the client to close the connection', async () => {
+  const net = await import('node:net');
+  const port = server.address().port;
+  const head = await new Promise((resolve) => {
+    const sock = net.connect(port, '127.0.0.1');
+    let data = '';
+    sock.on('connect', () => {
+      sock.write(`POST /api/v1/measure HTTP/1.1\r\nHost: x\r\nX-API-Key: ${KEY}\r\nContent-Type: application/json\r\nContent-Length: 6500000\r\n\r\n`);
+      sock.write(Buffer.alloc(6 * 1024 * 1024, 0x20));
+    });
+    sock.on('data', (d) => { data += d.toString('latin1'); if (data.includes('\r\n\r\n')) { sock.destroy(); resolve(data); } });
+    sock.on('error', () => {});
+    sock.on('close', () => resolve(data));
+  });
+  assert.match(head, /^HTTP\/1\.1 413 /);
+  assert.match(head, /connection: close/i);
+});
+
+test('snapshot: city falls back to a satellite style explicitly; size rejects zero dimensions; docs are complete', async () => {
+  const s = await call('POST', '/api/v1/sites', { name: 'Snap', view: { center: C, zoom: 17 } });
+  const id = s.body.id;
+  const city = await call('GET', `/api/v1/sites/${id}/snapshot?mapType=city`);
+  assert.equal(city.status, 200);
+  assert.ok(city.body.url.includes('/styles/v1/mapbox/satellite-v9/static/'), city.body.url);
+  assert.equal(city.body.mapType, 'satellite');
+  const streets = await call('GET', `/api/v1/sites/${id}/snapshot?mapType=streets`);
+  assert.equal(streets.body.mapType, 'streets');
+  assert.ok(streets.body.url.includes('/streets-v12/'));
+  const zero = await call('GET', `/api/v1/sites/${id}/snapshot?size=0000x0000`);
+  assert.ok(zero.body.url.includes('/600x400@2x'), zero.body.url);
+  assert.ok((await call('GET', `/api/v1/sites/${id}/snapshot?size=10x10`)).body.url.includes('/10x10@2x'));
+
+  const spec = (await call('GET', '/openapi.json', undefined, null)).body;
+  assert.ok(spec.components.schemas.View.properties.mapType.enum.includes('city'));
+  const op = spec.paths['/api/v1/sites/{siteId}/snapshot'].get;
+  assert.match(op.description, /city/i);
+  assert.ok(op.responses['400'] && op.responses['502'], 'snapshot documents 400 and 502');
+  assert.match(op.parameters.find((p) => p.name === 'size').schema.pattern, /\[1-9\]/);
+  const one = spec.paths['/api/v1/sites/{siteId}'];
+  assert.ok(one.patch.responses['409'] && one.put.responses['409'], 'PUT/PATCH document 409');
+  assert.ok(spec.paths['/api/v1/measure'].post.responses['413'], 'JSON bodies document 413');
+  assert.match(spec.paths['/api/v1/sites'].get.parameters.find((p) => p.name === 'q').description, /address/i);
+});

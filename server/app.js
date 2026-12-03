@@ -24,6 +24,8 @@ const MIME = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
 };
 const MAX_BODY = 5 * 1024 * 1024;
+const MAX_PACK_WORK = 60e6; // cells x edges the packer may test per request (about 2 s of CPU)
+const MAX_ANALYSIS_VERTICES = 500; // /fit, /pack and SkyFi search cost grows steeply with vertices; stored polygons may be larger
 
 const sendJson = (res, status, body, headers = {}) => {
   const data = JSON.stringify(body);
@@ -40,10 +42,29 @@ async function readJson(req) {
     chunks.push(c);
   }
   if (!size) throw new HttpError(400, 'invalid_request', 'Request body is required');
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {
     throw new HttpError(400, 'invalid_json', 'Request body is not valid JSON');
   }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'invalid_request', 'Request body must be a JSON object');
+  return body;
 }
+
+/** decodeURIComponent that answers a malformed escape (%E0) with a 400 instead of a URIError. */
+const decode = (s) => {
+  try { return decodeURIComponent(s); } catch { throw new HttpError(400, 'invalid_request', 'Malformed percent-encoding in the URL'); }
+};
+
+/** A rotation in degrees, or undefined when absent; anything that is not a finite number is a 400. */
+const rotationOf = (body) => {
+  const v = body.rotation;
+  if (v == null) return undefined;
+  const n = typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN;
+  if (!Number.isFinite(n)) throw new HttpError(400, 'invalid_request', 'rotation must be a number of degrees');
+  return n;
+};
+
+const vertexCount = (g) => g.coordinates.reduce((n, ring) => n + ring.length - 1, 0); // rings are closed: the last point repeats the first
 
 async function readRaw(req, max) {
   const chunks = [];
@@ -177,17 +198,17 @@ export async function createApp(cfg, deps = {}) {
   })().catch(() => {});
 
   function resolveArea(body) {
+    let g;
     if (body.polygon) {
-      const g = body.polygon.type === 'Feature' ? body.polygon.geometry : body.polygon;
-      return validateGeometry(g, 'Polygon');
-    }
-    if (body.siteId && body.featureId) {
+      g = validateGeometry(body.polygon.type === 'Feature' ? body.polygon.geometry : body.polygon, 'Polygon');
+    } else if (body.siteId && body.featureId) {
       const site = getSite(body.siteId);
       const f = site.features[getFeature(site, body.featureId)];
       if (f.geometry.type !== 'Polygon') throw new HttpError(400, 'invalid_request', 'featureId must reference an area (Polygon) feature');
-      return f.geometry;
-    }
-    throw new HttpError(400, 'invalid_request', 'Provide `polygon`, or `siteId` and `featureId`');
+      g = f.geometry;
+    } else throw new HttpError(400, 'invalid_request', 'Provide `polygon`, or `siteId` and `featureId`');
+    if (vertexCount(g) > MAX_ANALYSIS_VERTICES) throw new HttpError(400, 'invalid_request', `Area has too many vertices to analyze (limit ${MAX_ANALYSIS_VERTICES}). Simplify the outline.`);
+    return g;
   }
 
   function resolveDims(body) {
@@ -306,7 +327,7 @@ export async function createApp(cfg, deps = {}) {
     const body = await readJson(req);
     const area = resolveArea(body);
     const dims = resolveDims(body);
-    const opts = { ...dims, allowRotation: body.allowRotation !== false, rotation: body.rotation != null ? Number(body.rotation) : undefined };
+    const opts = { ...dims, allowRotation: body.allowRotation !== false, rotation: rotationOf(body) };
     const result = fitFootprint(area, opts);
     if (body.findLargest) result.largest = largestFit(area, opts);
     return result;
@@ -318,7 +339,7 @@ export async function createApp(cfg, deps = {}) {
     const dims = resolveDims(body);
     let r;
     try {
-      r = packFootprints(area, { ...dims, rotation: body.rotation != null ? Number(body.rotation) : undefined });
+      r = packFootprints(area, { ...dims, rotation: rotationOf(body), maxWork: MAX_PACK_WORK });
     } catch (e) {
       if (e.code === 'too_many_cells') throw new HttpError(400, 'too_many_cells', e.message);
       throw e;
@@ -533,14 +554,14 @@ export async function createApp(cfg, deps = {}) {
     const site = getSite(params.id);
     const visible = site.features.filter((f) => !f.properties.hidden);
     if (!visible.length && !site.view) throw new HttpError(400, 'invalid_request', 'Site has no visible features or view to snapshot');
-    const size = /^\d{2,4}x\d{2,4}$/.test(query.get('size') || '') ? query.get('size') : '600x400';
-    const mapType = mapbox.STYLES[query.get('mapType')] ? query.get('mapType') : 'satellite';
+    const size = /^[1-9]\d{1,3}x[1-9]\d{1,3}$/.test(query.get('size') || '') ? query.get('size') : '600x400';
+    const mapType = mapbox.snapshotMapType(query.get('mapType'));
     const direct = mapbox.staticImageUrl(cfg.mapbox, {
       features: visible, center: site.view?.center, zoom: site.view?.zoom ?? 17, size, retina: query.get('retina') !== 'false', mapType,
     });
     const url = cfg.mapbox.proxy ? proxiedUrl(baseUrl(req), direct) : direct;
     if (query.get('format') === 'redirect') { res.writeHead(302, { Location: url }).end(); return; }
-    return { url };
+    return { url, mapType }; // mapType is the style actually rendered (city and unknown values give satellite)
   });
 
   /* --------------------------------------------------------------- serving */
@@ -555,7 +576,7 @@ export async function createApp(cfg, deps = {}) {
     if (pathname === '/' ) pathname = '/index.html';
     if (pathname === '/docs' || pathname === '/docs/') pathname = '/docs.html';
     if (pathname === '/modeler' || pathname === '/modeler/') pathname = '/modeler.html';
-    const file = path.normalize(path.join(cfg.publicDir, decodeURIComponent(pathname)));
+    const file = path.normalize(path.join(cfg.publicDir, decode(pathname)));
     if (!file.startsWith(cfg.publicDir + path.sep)) throw new HttpError(404, 'not_found', 'Not found');
     let data;
     try { data = await fs.readFile(file); } catch { throw new HttpError(404, 'not_found', 'Not found'); }
@@ -581,7 +602,7 @@ export async function createApp(cfg, deps = {}) {
         res.setHeader('Access-Control-Allow-Origin', allow);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, If-Match');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader('Access-Control-Max-Age', '600');
       }
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
@@ -600,9 +621,9 @@ export async function createApp(cfg, deps = {}) {
       const m = r.re.exec(pathname);
       if (!m) continue;
       matchedPath = true;
-      if (r.method !== req.method) continue;
+      if (r.method !== (req.method === 'HEAD' ? 'GET' : req.method)) continue; // HEAD is GET; Node drops the body
       if (!r.public && !authorized(req)) throw new HttpError(401, 'unauthorized', 'Missing or invalid API key (X-API-Key header or Bearer token)');
-      const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+      const params = Object.fromEntries(r.keys.map((k, i) => [k, decode(m[i + 1])]));
       const result = await r.handler(req, res, { params, query: url.searchParams });
       if (!res.writableEnded && result !== undefined) sendJson(res, res.statusCode || 200, result);
       return;
@@ -616,7 +637,8 @@ export async function createApp(cfg, deps = {}) {
       const status = err instanceof HttpError ? err.status : err.status || 500;
       if (status >= 500 && !(err instanceof HttpError)) console.error(err);
       if (res.headersSent) return res.end();
-      sendJson(res, status, { error: { code: err.code && typeof err.code === 'string' ? err.code : 'internal_error', message: status === 500 ? 'Internal server error' : err.message, ...(err.details ? { details: err.details } : {}) } });
+      // A 413 stops reading the body, so the socket is not reusable: say so instead of resetting it under the client.
+      sendJson(res, status, { error: { code: err.code && typeof err.code === 'string' ? err.code : 'internal_error', message: status === 500 ? 'Internal server error' : err.message, ...(err.details ? { details: err.details } : {}) } }, status === 413 ? { Connection: 'close' } : {});
     });
   });
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { loadConfig } from '../server/config.js';
 import { createApp } from '../server/app.js';
-import { sniffImage } from '../server/objects.js';
+import { sniffImage, ObjectLibrary } from '../server/objects.js';
 
 /** Minimal valid RGBA PNG of w × h. */
 function png(w, h) {
@@ -96,4 +96,15 @@ test('upload validation', async () => {
   assert.equal((await post('width=-1', png(4, 4))).status, 400);
   assert.equal((await post('width=3', Buffer.alloc(9 * 1024 * 1024))).status, 413);
   assert.equal((await fetch(`${base}/api/v1/objects/nope/image`)).status, 404);
+});
+
+test('update validates before applying anything: a bad width leaves the name unchanged', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'litemap-obj-'));
+  try {
+    const lib = await new ObjectLibrary(dir).load();
+    const o = await lib.create(png(10, 10), { name: 'Original', width: 2 });
+    await assert.rejects(lib.update(o.id, { name: 'X', width: -1 }), (e) => e.status === 400);
+    assert.equal(lib.get(o.id).name, 'Original');
+    assert.equal(lib.get(o.id).width, 2);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

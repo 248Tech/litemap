@@ -125,9 +125,10 @@ export function wktToGeoJSON(wkt) {
 
 /* ------------------------------------------------------------- SkyFi */
 
-const skyfiDate = (d) => {
-  const iso = new Date(d).toISOString();
-  return `${iso.slice(0, 19)}+00:00`;
+const skyfiDate = (d, field) => {
+  const t = new Date(d);
+  if (Number.isNaN(t.getTime())) throw Object.assign(new Error(`${field} must be a valid date (e.g. 2026-01-31)`), { status: 400, code: 'invalid_request' });
+  return `${t.toISOString().slice(0, 19)}+00:00`;
 };
 
 /**
@@ -139,8 +140,8 @@ export async function skyfiSearch(cfg, aoi, opts = {}) {
   const now = Date.now();
   const body = {
     aoi: polygonToWkt(aoi),
-    fromDate: skyfiDate(opts.fromDate || now - 730 * 86400000),
-    toDate: skyfiDate(opts.toDate || now),
+    fromDate: skyfiDate(opts.fromDate || now - 730 * 86400000, 'fromDate'),
+    toDate: skyfiDate(opts.toDate || now, 'toDate'),
     pageSize: Math.min(100, Math.max(1, opts.limit || 50)),
   };
   if (opts.maxCloudCoveragePercent != null) body.maxCloudCoveragePercent = Number(opts.maxCloudCoveragePercent);

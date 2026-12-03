@@ -99,3 +99,9 @@ test('formatting', () => {
   assert.equal(geo.fmtArea(geo.ACRE, 'imperial'), '43,560 ft² · 1 ac');
   assert.equal(geo.fmtArea(20000, 'metric'), '20,000 m² · 2 ha');
 });
+
+test('packFootprints stops with too_many_cells once its work budget is spent', () => {
+  const area = lot([-94.58, 39.1], 100, 100);
+  assert.ok(geo.packFootprints(area, { width: 5, length: 5 }).count > 0);
+  assert.throws(() => geo.packFootprints(area, { width: 5, length: 5, maxWork: 100 }), (e) => e.code === 'too_many_cells');
+});

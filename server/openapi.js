@@ -6,6 +6,7 @@ const json = (schema) => ({ 'application/json': { schema } });
 const ok = (description, schema) => ({ description, content: json(schema) });
 const errors = (...codes) => Object.fromEntries(codes.map((c) => [String(c), { $ref: `#/components/responses/E${c}` }]));
 const siteId = { name: 'siteId', in: 'path', required: true, schema: { type: 'string' } };
+const ifMatch = { name: 'If-Match', in: 'header', required: false, schema: { type: 'string' }, description: 'The `updatedAt` of the site (bare or quoted; a comma-separated list or `*` also work). If the site has changed since, the update is refused with 409 `conflict`. Without it the update always applies.' };
 const featureId = { name: 'featureId', in: 'path', required: true, schema: { type: 'string' } };
 
 const footprintParams = {
@@ -17,6 +18,17 @@ const footprintParams = {
 };
 
 export function buildOpenApi(serverUrl) {
+  const spec = buildSpec(serverUrl);
+  // Every JSON request body is capped at 5 MB: document the 413 once, here, rather than on each operation.
+  for (const item of Object.values(spec.paths)) {
+    for (const op of Object.values(item)) {
+      if (op?.requestBody?.content?.['application/json'] && !op.responses[413]) op.responses[413] = { $ref: '#/components/responses/E413' };
+    }
+  }
+  return spec;
+}
+
+function buildSpec(serverUrl) {
   return {
     openapi: '3.1.0',
     info: {
@@ -243,7 +255,7 @@ export function buildOpenApi(serverUrl) {
         get: {
           tags: ['Sites'], operationId: 'listSites', summary: 'List sites',
           parameters: [
-            { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Case-insensitive match on name, description, and tags.' },
+            { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Case-insensitive match on name, address, description, and tags.' },
             { name: 'tag', in: 'query', schema: { type: 'string' } },
             { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 500 } },
             { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
@@ -262,13 +274,15 @@ export function buildOpenApi(serverUrl) {
         get: { tags: ['Sites'], operationId: 'getSite', summary: 'Get a site with all features', responses: { 200: ok('Site', ref('Site')), ...errors(401, 404) } },
         put: {
           tags: ['Sites'], operationId: 'replaceSite', summary: 'Replace a site',
+          parameters: [ifMatch],
           requestBody: { required: true, content: json(ref('SiteInput')) },
-          responses: { 200: ok('Site', ref('Site')), ...errors(400, 401, 404) },
+          responses: { 200: ok('Site', ref('Site')), ...errors(400, 401, 404, 409) },
         },
         patch: {
           tags: ['Sites'], operationId: 'updateSite', summary: 'Partially update a site (only provided fields change)',
+          parameters: [ifMatch],
           requestBody: { required: true, content: json(ref('SiteInput')) },
-          responses: { 200: ok('Site', ref('Site')), ...errors(400, 401, 404) },
+          responses: { 200: ok('Site', ref('Site')), ...errors(400, 401, 404, 409) },
         },
         delete: { tags: ['Sites'], operationId: 'deleteSite', summary: 'Delete a site', responses: { 204: { description: 'Deleted' }, ...errors(401, 404) } },
       },
@@ -302,17 +316,17 @@ export function buildOpenApi(serverUrl) {
         parameters: [siteId],
         get: {
           tags: ['Mapbox'], operationId: 'siteSnapshot', summary: 'Static satellite image of the site with measurements drawn',
-          description: 'Returns a Mapbox Static Images URL (viewport fitted to the features), or redirects to it with `format=redirect`. Handy for reports, emails, and CRM records.',
+          description: 'Returns a Mapbox Static Images URL (viewport fitted to the features), or redirects to it with `format=redirect`. Handy for reports, emails, and CRM records. The Static Images API cannot draw the 3D `city` style, so `mapType=city` (and any unknown value) is rendered on the satellite style; the `mapType` in the response says which style was used. A `size` that is not `WxH` (1-4 digits each, no zero dimension) falls back to 600x400. A site with no visible features and no saved view is a 400; a site with too many vertices for the 8 KB URL limit is a 400 `too_large`.',
           parameters: [
-            { name: 'size', in: 'query', schema: { type: 'string', default: '600x400', pattern: '^\\d{2,4}x\\d{2,4}$' }, description: 'Max 1280x1280.' },
+            { name: 'size', in: 'query', schema: { type: 'string', default: '600x400', pattern: '^[1-9]\\d{1,3}x[1-9]\\d{1,3}$' }, description: 'Max 1280x1280. Zero dimensions are not accepted.' },
             { name: 'retina', in: 'query', schema: { type: 'boolean', default: true } },
             { name: 'mapType', in: 'query', schema: { type: 'string', enum: ['satellite', 'hybrid', 'streets', 'light', 'city'], default: 'satellite' } },
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['json', 'redirect'], default: 'json' } },
           ],
           responses: {
-            200: ok('Snapshot URL', { type: 'object', properties: { url: { type: 'string', format: 'uri' } } }),
+            200: ok('Snapshot URL', { type: 'object', properties: { url: { type: 'string', format: 'uri' }, mapType: { type: 'string', enum: ['hybrid', 'satellite', 'streets', 'light'], description: 'The style actually rendered.' } } }),
             302: { description: 'Redirect to the image' },
-            ...errors(401, 404, 503),
+            ...errors(400, 401, 404, 502, 503),
           },
         },
       },
@@ -322,8 +336,8 @@ export function buildOpenApi(serverUrl) {
         ApiKey: { type: 'apiKey', in: 'header', name: 'X-API-Key', description: 'Required only when the server sets LITEMAP_API_KEY(S).' },
         Bearer: { type: 'http', scheme: 'bearer', description: 'Alternative to X-API-Key: `Authorization: Bearer <key>`.' },
       },
-      responses: Object.fromEntries([400, 401, 404, 502, 503].map((c) => [`E${c}`, {
-        description: { 400: 'Invalid request', 401: 'Missing or invalid API key', 404: 'Not found', 502: 'Mapbox upstream error', 503: 'Mapbox token not configured' }[c],
+      responses: Object.fromEntries([400, 401, 404, 409, 413, 502, 503].map((c) => [`E${c}`, {
+        description: { 400: 'Invalid request', 401: 'Missing or invalid API key', 404: 'Not found', 409: 'Conflict: the site changed since it was read (If-Match mismatch) or is being changed by other requests', 413: 'Request body larger than 5 MB (the connection is closed after this response)', 502: 'Mapbox upstream error', 503: 'Mapbox token not configured' }[c],
         content: json(ref('Error')),
       }])),
       schemas: {
@@ -455,7 +469,7 @@ export function buildOpenApi(serverUrl) {
             center: ref('LonLat'),
             zoom: { type: 'number', minimum: 0, maximum: 24 },
             bearing: { type: 'number', description: 'Map rotation, degrees clockwise from north.' },
-            mapType: { type: 'string', enum: ['hybrid', 'satellite', 'streets', 'light'] },
+            mapType: { type: 'string', enum: ['hybrid', 'satellite', 'streets', 'light', 'city'], description: 'Base map. `city` is the 3D city view in the app; the snapshot endpoint renders it on the satellite style.' },
           },
         },
         SiteInput: {

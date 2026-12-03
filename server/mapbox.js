@@ -8,6 +8,14 @@ export const STYLES = {
   light: 'light-v11',
 };
 
+/**
+ * Static Images API styles. The Static API cannot render the Standard (3D "city") style the
+ * interactive map uses, so a `city` snapshot is deliberately drawn on the satellite style.
+ */
+const STATIC_STYLES = { ...STYLES, city: STYLES.satellite };
+/** The mapType a snapshot is actually rendered with (unknown values give satellite too). */
+export const snapshotMapType = (t) => (t === 'city' ? 'satellite' : STYLES[t] ? t : 'satellite');
+
 const notConfigured = () => Object.assign(new Error('Mapbox is not configured. Set MAPBOX_TOKEN and restart.'), { status: 503, code: 'mapbox_not_configured' });
 const upstream = (what, status) => Object.assign(new Error(`Mapbox ${what} failed (${status})`), { status: 502, code: 'mapbox_upstream' });
 
@@ -20,7 +28,11 @@ export async function geocode(mb, q, { language = 'en', country, proximity, limi
   if (country) u.searchParams.set('country', country);
   if (proximity) u.searchParams.set('proximity', proximity);
   u.searchParams.set('access_token', mb.serverToken);
-  const res = await fetch(u);
+  let res;
+  try { res = await fetch(u, { signal: AbortSignal.timeout(8000) }); } catch (e) {
+    if (e?.name === 'TimeoutError') throw Object.assign(new Error('Mapbox geocoding timed out'), { status: 504, code: 'mapbox_timeout' });
+    throw e;
+  }
   if (!res.ok) throw upstream('geocoding', res.status);
   const body = await res.json();
   return (body.features || []).map((f) => ({
@@ -59,7 +71,7 @@ export async function reverseGeocode(mb, [lon, lat], { language = 'en', timeoutM
  */
 export function staticImageUrl(mb, { features, center, zoom = 17, size = '600x400', retina = true, mapType = 'satellite' }) {
   if (!mb.serverToken) throw notConfigured();
-  const style = STYLES[mapType] || STYLES.satellite;
+  const style = STATIC_STYLES[mapType] || STYLES.satellite;
   const [w, h] = size.split('x').map(Number);
   const dims = `${Math.min(w, 1280)}x${Math.min(h, 1280)}${retina ? '@2x' : ''}`;
   const build = (dp) => {
