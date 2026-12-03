@@ -114,8 +114,10 @@ export async function createApp(cfg, deps = {}) {
 
   /** True when an If-Match header (a bare or quoted updatedAt, or *) names the site's current version. */
   const matches = (site, header) => {
-    const h = String(header).trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
-    return h === '*' || h === site.updatedAt;
+    return String(header).split(',').some((part) => {
+      const h = part.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
+      return h === '*' || h === site.updatedAt;
+    });
   };
   const checkIfMatch = (site, header) => {
     if (header == null || header === '') return;
@@ -578,7 +580,7 @@ export async function createApp(cfg, deps = {}) {
       if (allow) {
         res.setHeader('Access-Control-Allow-Origin', allow);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, If-Match');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
         res.setHeader('Access-Control-Max-Age', '600');
       }

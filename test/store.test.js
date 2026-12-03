@@ -127,3 +127,78 @@ test('object and model libraries recover after a failed write and roll memory ba
     assert.deepEqual((await onDisk(path.join(dir, 'models.json'))).models.map((x) => x.id), [m.id]);
   } finally { restore(); }
 });
+
+test('two overlapping puts to one id that both fail leave memory equal to disk (the last good value)', async () => {
+  const store = await new Store(file).load();
+  const v1 = site('a', { name: 'v1' });
+  await store.put(v1);
+  const restore = failRenames(2);
+  try {
+    const A = store.put(site('a', { name: 'v2-A' }));
+    const B = store.put(site('a', { name: 'v3-B' })); // built on A's unpersisted object
+    await assert.rejects(A, /EPERM/);
+    await assert.rejects(B, /EPERM/);
+  } finally { restore(); }
+  assert.equal(store.get('a'), v1, 'failed changes are not left live');
+  assert.equal((await onDisk()).sites[0].name, 'v1');
+  await store.put(site('b'));
+  assert.deepEqual((await onDisk()).sites.map((s) => `${s.id}:${s.name}`).sort(), ['a:v1', 'b:b'], 'and the next write does not flush them');
+  assert.equal(store.get('a').name, 'v1');
+});
+
+test('overlapping puts where only the first fails keep the later value in memory and on disk', async () => {
+  const store = await new Store(file).load();
+  await store.put(site('a', { name: 'v1' }));
+  const restore = failRenames(1);
+  try {
+    const A = store.put(site('a', { name: 'v2-A' }));
+    const B = store.put(site('a', { name: 'v3-B' }));
+    await assert.rejects(A, /EPERM/);
+    await B;
+  } finally { restore(); }
+  assert.equal(store.get('a').name, 'v3-B');
+  assert.equal((await onDisk()).sites[0].name, 'v3-B');
+});
+
+test('overlapping failing updates in the model and object libraries also end at the last good value', async () => {
+  const models = await new ModelLibrary(dir).load();
+  const m = await models.create({ name: 'Tent', width: 6, length: 9 });
+  let restore = failRenames(2);
+  try {
+    const A = models.update(m.id, { name: 'A' });
+    const B = models.update(m.id, { name: 'B' });
+    await assert.rejects(A, /EPERM/);
+    await assert.rejects(B, /EPERM/);
+  } finally { restore(); }
+  assert.equal(models.get(m.id).name, m.name);
+  assert.equal((await onDisk(path.join(dir, 'models.json'))).models[0].name, m.name);
+
+  const png = Buffer.alloc(40);
+  png.writeUInt32BE(0x89504e47, 0); png.write('IHDR', 12, 'ascii'); png.writeUInt32BE(10, 16); png.writeUInt32BE(10, 20);
+  const objs = await new ObjectLibrary(dir).load();
+  const o = await objs.create(png, { name: 'orig', width: 2 });
+  restore = failRenames(2);
+  try {
+    const A = objs.update(o.id, { name: 'A' });
+    const B = objs.update(o.id, { name: 'B' });
+    await assert.rejects(A, /EPERM/);
+    await assert.rejects(B, /EPERM/);
+  } finally { restore(); }
+  assert.equal(objs.get(o.id).name, 'orig');
+  assert.equal((await onDisk(path.join(dir, 'objects.json'))).objects[0].name, 'orig');
+});
+
+test('a sites.json of the wrong shape falls back to .bak instead of throwing at startup', async () => {
+  const s = await new Store(file).load();
+  await s.put(site('a'));
+  await s.put(site('b'));
+  await fs.writeFile(file, '{"version":1,"sites":5}');
+  let store;
+  const errs = await captureErrors(async () => { store = await new Store(file).load(); });
+  assert.deepEqual([...store.sites.keys()], ['a']);
+  assert.ok(errs.some((e) => /\.bak/.test(e)));
+  await fs.writeFile(file, '{"version":1,"sites":{"x":1}}');
+  await fs.rm(`${file}.bak`);
+  await captureErrors(async () => { store = await new Store(file).load(); });
+  assert.equal(store.list().length, 0, 'wrong shape and no backup: start empty');
+});

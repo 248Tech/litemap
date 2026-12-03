@@ -30,9 +30,10 @@ export async function writeDurable(file, data, { keepBackup = true } = {}) {
   }
 }
 
-const readParsed = async (file) => {
+const readParsed = async (file, arrayKey) => {
   const parsed = JSON.parse(await fs.readFile(file, 'utf8'));
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a JSON object');
+  if (arrayKey && parsed[arrayKey] != null && !Array.isArray(parsed[arrayKey])) throw new Error(`"${arrayKey}" is not a list`);
   return parsed;
 };
 
@@ -42,11 +43,11 @@ const readParsed = async (file) => {
  *  - main file missing: `{ data: null, recovered: false }` (a deleted file is not resurrected from .bak)
  *  - main file corrupt: use `.bak` (`recovered: true`), else `{ data: null, recovered: true }`; logs either way.
  */
-export async function readDurable(file, label = file) {
+export async function readDurable(file, label = file, arrayKey = null) {
   let first;
-  try { return { data: await readParsed(file), recovered: false }; } catch (e) { first = e; }
+  try { return { data: await readParsed(file, arrayKey), recovered: false }; } catch (e) { first = e; }
   let bak;
-  try { bak = await readParsed(`${file}.bak`); } catch (e) { bak = e; }
+  try { bak = await readParsed(`${file}.bak`, arrayKey); } catch (e) { bak = e; }
   if (first.code === 'ENOENT') return { data: null, recovered: false }; // first run (or deliberately deleted): start empty
   // corrupt main file: keep a copy for forensics, then fall back
   await fs.copyFile(file, `${file}.corrupt`).catch(() => {});
@@ -66,4 +67,16 @@ export class WriteChain {
     this.tail = p;
     return p;
   }
+}
+
+/**
+ * Undo a failed write's in-memory change for `id`, but only if nothing newer has been applied since
+ * (`own` is the value this call set, or undefined for a delete). The id goes back to its last
+ * *persisted* value (`committed`), not to whatever it held when the call started, which could
+ * itself be another in-flight, doomed change. A newer in-flight write handles its own outcome.
+ */
+export function revert(map, committed, id, own) {
+  if (own === undefined ? map.has(id) : map.get(id) !== own) return;
+  const good = committed.get(id);
+  if (good !== undefined) map.set(id, good); else map.delete(id);
 }

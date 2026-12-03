@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { newId } from './store.js';
-import { writeDurable, readDurable, WriteChain } from './durable.js';
+import { writeDurable, readDurable, revert, WriteChain } from './durable.js';
 import { HttpError } from './features.js';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -57,14 +57,16 @@ export class ObjectLibrary {
     this.dir = path.join(dataDir, 'objects');
     this.file = path.join(dataDir, 'objects.json');
     this.items = new Map();
+    this.committed = new Map();
     this.writes = new WriteChain();
     this.protectBackup = false;
   }
 
   async load() {
     await fs.mkdir(this.dir, { recursive: true });
-    const { data, recovered } = await readDurable(this.file, 'objects.json');
+    const { data, recovered } = await readDurable(this.file, 'objects.json', 'objects');
     for (const o of data?.objects || []) this.items.set(o.id, o);
+    this.committed = new Map(this.items);
     this.protectBackup = recovered;
     return this;
   }
@@ -72,14 +74,16 @@ export class ObjectLibrary {
   /** Snapshot taken when the write runs; a failure rejects this call only, later writes still go through. */
   persist() {
     return this.writes.run(async () => {
-      await writeDurable(this.file, JSON.stringify({ version: 1, objects: [...this.items.values()] }), { keepBackup: !this.protectBackup });
+      const snap = new Map(this.items);
+      await writeDurable(this.file, JSON.stringify({ version: 1, objects: [...snap.values()] }), { keepBackup: !this.protectBackup });
+      this.committed = snap;
       this.protectBackup = false;
     });
   }
 
-  /** Run persist(); if it fails, undo the in-memory change with `rollback` and rethrow. */
-  async commit(rollback) {
-    try { await this.persist(); } catch (e) { rollback(); throw e; }
+  /** Run persist(); if it fails, put `id` back to its last persisted value (see revert) and rethrow. `own` is the value just set (undefined for a delete). */
+  async commit(id, own) {
+    try { await this.persist(); } catch (e) { revert(this.items, this.committed, id, own); throw e; }
   }
 
   list() { return [...this.items.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
@@ -105,7 +109,7 @@ export class ObjectLibrary {
     const imgFile = path.join(this.dir, `${o.id}.${o.format}`);
     await fs.writeFile(imgFile, buf);
     this.items.set(o.id, o);
-    try { await this.commit(() => this.items.delete(o.id)); } catch (e) {
+    try { await this.commit(o.id, o); } catch (e) {
       await fs.rm(imgFile, { force: true }).catch(() => {});
       throw e;
     }
@@ -115,19 +119,20 @@ export class ObjectLibrary {
   async update(id, body) {
     const o = this.get(id);
     if (body == null || typeof body !== 'object' || Array.isArray(body)) bad('body must be a JSON object');
-    const before = { ...o };
-    if ('name' in body) o.name = name(body.name) || o.name;
-    if ('width' in body) o.width = dim(body.width, 'width', true);
-    if ('length' in body) o.length = dim(body.length, 'length', true);
-    o.updatedAt = new Date().toISOString();
-    await this.commit(() => this.items.set(id, before));
-    return o;
+    const next = { ...o }; // never mutate a stored object: it may be the last persisted copy
+    if ('name' in body) next.name = name(body.name) || next.name;
+    if ('width' in body) next.width = dim(body.width, 'width', true);
+    if ('length' in body) next.length = dim(body.length, 'length', true);
+    next.updatedAt = new Date().toISOString();
+    this.items.set(id, next);
+    await this.commit(id, next);
+    return next;
   }
 
   async remove(id) {
     const o = this.get(id);
     this.items.delete(id);
-    await this.commit(() => this.items.set(id, o));
+    await this.commit(id, undefined);
     // the metadata is gone first, so a failed write never leaves a listed object without its image
     await fs.rm(path.join(this.dir, `${o.id}.${o.format}`), { force: true });
   }

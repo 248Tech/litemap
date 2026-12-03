@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { newId } from './store.js';
-import { writeDurable, readDurable, WriteChain } from './durable.js';
+import { writeDurable, readDurable, revert, WriteChain } from './durable.js';
 import { HttpError, validateTent } from './features.js';
 import { makeModelDoc, parseModelDoc } from '../public/js/modelfile.js';
 
@@ -30,14 +30,16 @@ export class ModelLibrary {
   constructor(dataDir) {
     this.file = path.join(dataDir, 'models.json');
     this.items = new Map();
+    this.committed = new Map();
     this.writes = new WriteChain();
     this.protectBackup = false;
   }
 
   async load() {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
-    const { data, recovered } = await readDurable(this.file, 'models.json');
+    const { data, recovered } = await readDurable(this.file, 'models.json', 'models');
     for (const m of data?.models || []) this.items.set(m.id, m);
+    this.committed = new Map(this.items);
     this.protectBackup = recovered;
     return this;
   }
@@ -45,14 +47,16 @@ export class ModelLibrary {
   /** Snapshot taken when the write runs; a failure rejects this call only, later writes still go through. */
   persist() {
     return this.writes.run(async () => {
-      await writeDurable(this.file, JSON.stringify({ version: 1, models: [...this.items.values()] }), { keepBackup: !this.protectBackup });
+      const snap = new Map(this.items);
+      await writeDurable(this.file, JSON.stringify({ version: 1, models: [...snap.values()] }), { keepBackup: !this.protectBackup });
+      this.committed = snap;
       this.protectBackup = false;
     });
   }
 
-  /** Run persist(); if it fails, undo the in-memory change with `rollback` and rethrow. */
-  async commit(rollback) {
-    try { await this.persist(); } catch (e) { rollback(); throw e; }
+  /** Run persist(); if it fails, put `id` back to its last persisted value (see revert) and rethrow. `own` is the value just set (undefined for a delete). */
+  async commit(id, own) {
+    try { await this.persist(); } catch (e) { revert(this.items, this.committed, id, own); throw e; }
   }
 
   list() { return [...this.items.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
@@ -67,7 +71,7 @@ export class ModelLibrary {
     const now = new Date().toISOString();
     const m = { id: newId(9), ...doc, createdAt: now, updatedAt: now };
     this.items.set(m.id, m);
-    await this.commit(() => this.items.delete(m.id));
+    await this.commit(m.id, m);
     return m;
   }
 
@@ -79,13 +83,13 @@ export class ModelLibrary {
     const next = { ...m, ...merged, updatedAt: new Date().toISOString() };
     if (!merged.tent) next.tent = null;
     this.items.set(id, next);
-    await this.commit(() => { if (this.items.get(id) === next) this.items.set(id, m); });
+    await this.commit(id, next);
     return next;
   }
 
   async remove(id) {
-    const m = this.get(id);
+    this.get(id);
     this.items.delete(id);
-    await this.commit(() => this.items.set(id, m));
+    await this.commit(id, undefined);
   }
 }

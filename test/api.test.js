@@ -290,7 +290,7 @@ test('If-Match: a stale value is a 409 conflict; no header keeps the old behavio
   assert.equal((await call('PATCH', `/api/v1/sites/${s.id}`, { name: 'six' })).status, 200);
 });
 
-test('a PATCH racing feature POSTs does not lose a feature', async () => {
+test('a PATCH and feature POSTs sent together all survive (no address lookup involved)', async () => {
   const s = await mkSite('race');
   const pt = { type: 'Feature', geometry: { type: 'Point', coordinates: [-94.5, 39.1] }, properties: {} };
   const out = await Promise.all([
@@ -368,4 +368,46 @@ test('the startup address backfill never reverts a concurrent edit or resurrects
     assert.equal(app.store.get('edited').name, 'Edited by user');
     assert.equal(app.store.get('edited').address, 'Typed St');
   } finally { release(); app.server.close(); await fs.rm(d, { recursive: true, force: true }); }
+});
+
+test('a PATCH waiting on its address lookup rebuilds on top of a feature added meanwhile (both survive)', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'litemap-retry-'));
+  let release; const gate = new Promise((r) => { release = r; });
+  let lookingUp; const reached = new Promise((r) => { lookingUp = r; });
+  let lookups = 0;
+  const app = await createApp(loadConfig({ DATA_DIR: d, MAPBOX_TOKEN: TOKEN }), {
+    reverseGeocode: async () => { lookups++; lookingUp(); await gate; return '2 Gate St'; },
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const b = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const j = (m, p, body) => fetch(b + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    const id = 'retrysite';
+    await app.store.put({
+      id, name: 'r', description: '', tags: [], metadata: {}, units: 'imperial', features: [], address: 'typed', addressAuto: false,
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const patch = j('PATCH', `/api/v1/sites/${id}`, { name: 'patched', address: '', view: { center: [-70, 40] } });
+    await reached;
+    const pt = { type: 'Feature', geometry: { type: 'Point', coordinates: [-70, 40] }, properties: {} };
+    assert.equal((await j('POST', `/api/v1/sites/${id}/features`, pt)).status, 201);
+    release();
+    assert.equal((await patch).status, 200);
+    const got = app.store.get(id);
+    assert.equal(got.name, 'patched');
+    assert.equal(got.features.length, 1, 'the feature added during the lookup is kept');
+    assert.deepEqual(got.view.center, [-70, 40]);
+    assert.ok(lookups >= 2, 'the PATCH was rebuilt on the new version');
+  } finally { release(); app.server.close(); await fs.rm(d, { recursive: true, force: true }); }
+});
+
+test('If-Match accepts a comma-separated list and *; CORS allows the header', async () => {
+  const s = await mkSite('iflist');
+  const stale = '2020-01-01T00:00:00.000Z';
+  const a = await callH('PATCH', `/api/v1/sites/${s.id}`, { name: 'a' }, { 'If-Match': `"${stale}", "${s.updatedAt}"` });
+  assert.equal(a.status, 200);
+  assert.equal((await callH('PATCH', `/api/v1/sites/${s.id}`, { name: 'b' }, { 'If-Match': `${stale}, "${s.updatedAt}"` })).status, 409);
+  assert.equal((await callH('PATCH', `/api/v1/sites/${s.id}`, { name: 'c' }, { 'If-Match': '*' })).status, 200);
+  const pre = await fetch(`${base}/api/v1/sites/${s.id}`, { method: 'OPTIONS', headers: { Origin: 'http://x.test' } });
+  assert.match(pre.headers.get('access-control-allow-headers') || '', /If-Match/);
 });

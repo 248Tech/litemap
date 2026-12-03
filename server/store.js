@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { writeDurable, readDurable, WriteChain } from './durable.js';
+import { writeDurable, readDurable, revert, WriteChain } from './durable.js';
 
 export const newId = (bytes = 9) => crypto.randomBytes(bytes).toString('base64url');
 
@@ -10,14 +10,16 @@ export class Store {
   constructor(file) {
     this.file = file;
     this.sites = new Map();
+    this.committed = new Map(); // id -> the value last written to disk successfully
     this.writes = new WriteChain();
     this.protectBackup = false; // true after recovering from .bak: don't overwrite it with the damaged file
   }
 
   async load() {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
-    const { data, recovered } = await readDurable(this.file, path.basename(this.file));
+    const { data, recovered } = await readDurable(this.file, path.basename(this.file), 'sites');
     for (const s of data?.sites || []) this.sites.set(s.id, s);
+    this.committed = new Map(this.sites);
     this.protectBackup = recovered;
     return this;
   }
@@ -29,8 +31,9 @@ export class Store {
    */
   persist() {
     return this.writes.run(async () => {
-      const snapshot = JSON.stringify({ version: 1, sites: [...this.sites.values()] });
-      await writeDurable(this.file, snapshot, { keepBackup: !this.protectBackup });
+      const snap = new Map(this.sites);
+      await writeDurable(this.file, JSON.stringify({ version: 1, sites: [...snap.values()] }), { keepBackup: !this.protectBackup });
+      this.committed = snap;
       this.protectBackup = false;
     });
   }
@@ -40,27 +43,22 @@ export class Store {
 
   /** Insert or replace a site. If the write fails the in-memory change is undone and this rejects. */
   async put(site) {
-    const prev = this.sites.get(site.id);
     this.sites.set(site.id, site);
     try {
       await this.persist();
     } catch (e) {
-      if (this.sites.get(site.id) === site) {
-        if (prev) this.sites.set(site.id, prev); else this.sites.delete(site.id);
-      }
+      revert(this.sites, this.committed, site.id, site);
       throw e;
     }
     return site;
   }
 
   async delete(id) {
-    const prev = this.sites.get(id);
-    if (!prev) return false;
-    this.sites.delete(id);
+    if (!this.sites.delete(id)) return false;
     try {
       await this.persist();
     } catch (e) {
-      if (!this.sites.has(id)) this.sites.set(id, prev);
+      revert(this.sites, this.committed, id, undefined);
       throw e;
     }
     return true;
