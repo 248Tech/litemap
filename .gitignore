@@ -6,3 +6,7 @@ keys/
 _site/
 .env.*
 !.env.example
+
+# Local scratch state for a throwaway dev instance (copied site data, logs).
+.local-data/
+*.log
