@@ -136,6 +136,17 @@
       <button type="button" id="imagery-badge" class="imagery-badge" hidden title="Click to open the imagery panel"></button>
       <div id="coords" class="coords"></div>
       <div id="setup" class="setup" hidden></div>
+      <aside class="items-drawer" aria-label="Site items">
+        <button type="button" id="items-toggle" class="btn" aria-expanded="false" aria-controls="items-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+          <span>Items (0)</span><span class="chevron" aria-hidden="true"></span>
+        </button>
+        <section id="items-panel" class="items-panel" aria-label="Find a site item" hidden>
+          <input type="search" id="items-filter" class="input" placeholder="Find an item…" aria-label="Find an item by name or type">
+          <div id="totals" class="totals"></div>
+          <div id="feature-list" class="feature-list"></div>
+        </section>
+      </aside>
     </div>
 
     <aside class="panel" id="panel">
@@ -150,11 +161,6 @@
         <div id="catalog-list" class="catalog-list"></div>
       </section>
       <section id="inspector" class="card" hidden></section>
-      <section id="list" class="card">
-        <h2>Measurements</h2>
-        <div id="totals" class="totals"></div>
-        <ul id="feature-list" class="feature-list"></ul>
-      </section>
     </aside>
   </main>
 

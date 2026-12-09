@@ -246,8 +246,13 @@ function deleteFeature(id) {
 
 /** Single place to re-sync the map, panel, dirty flag, and embed listeners after edits. */
 function changed({ ids, all, dirty = true } = {}) {
-  if (all) syncAllViews();
-  else (ids || []).forEach((id) => { const f = byId(id); if (f) renderFeature(f); });
+  if (all) {
+    syncAllViews();
+    schedule3d();
+  } else (ids || []).forEach((id) => {
+    const f = byId(id);
+    if (f) renderEditedFeature(f);
+  });
   renderList();
   renderInspector();
   if (dirty) markDirty();
@@ -312,11 +317,28 @@ const dashed = (c, w = 1.5) => ({ stroke: c, width: w, dash: true, fill: c, fill
  */
 const shapes = new Map(); // `${viewId}\u0000${key}` -> { type, pts, style }
 let shapesRaf = 0;
+let meshDirty = false;
 const SRC = 'lm-shapes';
 
 function scheduleShapes() {
   if (shapesRaf) return;
-  shapesRaf = requestAnimationFrame(() => { shapesRaf = 0; flushShapes(); });
+  shapesRaf = requestAnimationFrame(() => {
+    shapesRaf = 0;
+    if (meshDirty) {
+      meshDirty = false;
+      sync3d();
+    }
+    flushShapes();
+  });
+}
+function schedule3d() {
+  if (!state.show3d) return;
+  meshDirty = true;
+  scheduleShapes();
+}
+function renderEditedFeature(f) {
+  renderFeature(f);
+  if (f.properties.kind === 'reference') schedule3d();
 }
 /* Tents stand up in 3D (tent3d.js custom layer) when the 3D switch is on. */
 const tents3d = tentLayer();
@@ -352,7 +374,6 @@ function set3d(on) {
 }
 
 function flushShapes() {
-  sync3d();
   const src = map?.getSource(SRC);
   if (!src) return;
   const features = [];
@@ -379,6 +400,7 @@ function ensureLayers() {
   map.addLayer({ id: 'lm-line', type: 'line', source: SRC, filter: ['==', ['get', 'dash'], 0], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: line });
   map.addLayer({ id: 'lm-line-dash', type: 'line', source: SRC, filter: ['==', ['get', 'dash'], 1], layout: { 'line-join': 'round' }, paint: { ...line, 'line-dasharray': [2, 1.6] } });
   flushShapes();
+  sync3d();
   for (const [id, spec] of objImages) if (!map.getSource(id)) addObjLayer(id, spec);
   applyImagery();
 }
@@ -1008,7 +1030,7 @@ function applyDrag(e) {
     }
   }
   refresh(f);
-  renderFeature(f);
+  renderEditedFeature(f);
   renderInspectorLive(f);
 }
 function snapExcept(ll, ev, d) {
@@ -1124,35 +1146,71 @@ function updateHint() {
 
 function select(id) {
   const prev = state.selectedId;
-  state.selectedId = id && byId(id) ? id : null;
-  clearScratch('__pack');
-  if (prev && prev !== state.selectedId && byId(prev)) renderFeature(byId(prev));
-  if (state.selectedId) { renderFeature(byId(state.selectedId)); openPanel(); }
-  renderInspector();
-  renderList();
-  updateHint();
+  const feature = id ? byId(id) : null;
+  state.selectedId = feature?.id ?? null;
+  if (prev !== state.selectedId) {
+    clearScratch('__pack');
+    const previousFeature = prev && byId(prev);
+    if (previousFeature) renderFeature(previousFeature);
+    if (feature) renderFeature(feature);
+    for (const item of [itemRow(prev), itemRow(state.selectedId)]) {
+      if (!item) continue;
+      const selected = item.dataset.id === state.selectedId;
+      item.classList.toggle('sel', selected);
+      $('.feature-name', item)?.setAttribute('aria-pressed', String(selected));
+    }
+    renderInspector();
+    updateHint();
+  }
+  if (feature) openPanel();
   post('litemap:select', { featureId: state.selectedId });
 }
 
-/* ================================================================ panel: list */
+/* ================================================================ items drawer */
+const ITEM_GROUPS = { distance: 'Distances', area: 'Areas', reference: 'Objects', marker: 'Pins', text: 'Text', drawing: 'Drawings' };
+const ITEM_ZOOM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="3"/></svg>';
+
+function itemRow(id) {
+  return id ? $(`#feature-list li[data-id="${CSS.escape(id)}"]`) : null;
+}
+
+function setItemsOpen(open, { focus = true } = {}) {
+  const toggle = $('#items-toggle');
+  toggle.setAttribute('aria-expanded', String(open));
+  $('#items-panel').hidden = !open;
+  if (open) {
+    renderList();
+    if (focus) $('#items-filter').focus();
+  } else if (focus) toggle.focus();
+}
+
 function renderList() {
-  const ul = $('#feature-list');
-  const fs = state.features;
-  if (!fs.length) {
-    ul.innerHTML = `<li class="empty" style="display:block">${READONLY ? 'No measurements on this site.' : 'Use Add to measure, place objects, or mark up the map.'}</li>`;
-    $('#totals').innerHTML = '';
-    return;
-  }
-  ul.innerHTML = fs.map((f) => {
+  const count = $('#items-toggle > span');
+  const label = `Items (${state.features.length})`;
+  if (count.textContent !== label) count.textContent = label;
+  if ($('#items-panel').hidden) return;
+
+  const query = $('#items-filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = new Map(Object.keys(ITEM_GROUPS).map((kind) => [kind, []]));
+  for (const f of state.features) {
     const p = f.properties;
-    const cls = [f.id === state.selectedId ? 'sel' : '', p.hidden ? 'off' : ''].filter(Boolean).join(' ');
-    const renamable = !READONLY && p.kind !== 'text';
-    return `<li data-id="${esc(f.id)}" class="${cls}" title="Double-click to zoom">
-      <span class="dot" style="background:${p.color}"></span>
-      <span class="name"${renamable ? ' title="Double-click to rename"' : ''}>${esc(p.name)}</span>
-      <span class="val">${esc(metricText(f))}</span>
-      ${READONLY ? '' : `<button type="button" class="vis" data-vis aria-pressed="${p.hidden ? 'false' : 'true'}" title="${p.hidden ? 'Hidden. Click to show on the map' : 'Hide on the map'}" aria-label="${p.hidden ? 'Show' : 'Hide'} ${esc(p.name)} on the map">${p.hidden ? EYE_OFF : EYE}</button>`}</li>`;
-  }).join('');
+    if (query.length) {
+      const searchable = `${p.name} ${KIND_LABEL[p.kind]} ${ITEM_GROUPS[p.kind]}`.toLowerCase();
+      if (!query.every((term) => searchable.includes(term))) continue;
+    }
+    const selected = f.id === state.selectedId;
+    groups.get(p.kind).push(`<li data-id="${esc(f.id)}" class="${selected ? 'sel' : ''}${p.hidden ? ' off' : ''}">
+      <button type="button" class="feature-name" aria-pressed="${selected}" title="${esc(p.name)}">
+        <span class="dot" style="background:${esc(p.color)}"></span>
+        <span class="name">${esc(p.name)}</span>
+        <span class="val">${esc(metricText(f))}</span>
+      </button>
+      <button type="button" class="zoom" data-zoom title="Zoom to item" aria-label="Zoom to ${esc(p.name)}">${ITEM_ZOOM}</button>
+      ${READONLY ? '' : `<button type="button" class="vis" data-vis aria-pressed="${!p.hidden}" title="${p.hidden ? 'Show on map' : 'Hide on map'}" aria-label="${p.hidden ? 'Show' : 'Hide'} ${esc(p.name)} on the map">${p.hidden ? EYE_OFF : EYE}</button>`}</li>`);
+  }
+  const results = [...groups].filter(([, rows]) => rows.length).map(([kind, rows]) =>
+    `<section aria-labelledby="items-${kind}"><h2 id="items-${kind}">${ITEM_GROUPS[kind]}</h2><ul>${rows.join('')}</ul></section>`).join('');
+  $('#feature-list').innerHTML = results || `<p class="empty">${query.length ? 'No matching items.' : 'No items on this site.'}</p>`;
   const t = totals();
   const stats = [];
   if (t.areaCount) {
@@ -1178,22 +1236,21 @@ function setHidden(id, hidden) {
   pushUndo();
   if (hidden) f.properties.hidden = true; else delete f.properties.hidden;
   changed({ ids: [id] });
-  sync3d();
 }
 
 /** Rename in place in the list: Enter or leaving the field saves, Escape cancels. */
 function renameInList(li) {
-  const f = byId(li.dataset.id), span = li.querySelector('.name');
-  if (!f || READONLY || f.properties.kind === 'text' || !span || span.querySelector('input')) return;
+  const f = byId(li.dataset.id), button = $('.feature-name', li);
+  if (!f || READONLY || f.properties.kind === 'text' || !button) return;
   const input = document.createElement('input');
   input.className = 'input rename';
   input.maxLength = 200;
   input.value = f.properties.name;
   input.setAttribute('aria-label', 'Name');
-  span.replaceChildren(input);
+  button.replaceWith(input);
   input.focus(); input.select();
   let done = false;
-  const finish = (save) => {
+  const finish = (save, restoreFocus = false) => {
     if (done) return; done = true;
     const name = input.value.trim();
     if (save && name && name !== f.properties.name) {
@@ -1201,11 +1258,14 @@ function renameInList(li) {
       f.properties.name = name;
       changed({ ids: [f.id] });
     } else renderList();
+    if (restoreFocus) itemRow(f.id)?.querySelector('.feature-name')?.focus();
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation(); // keep map shortcuts (Delete, Escape) away from the field
-    if (e.key === 'Enter') finish(true);
-    else if (e.key === 'Escape') finish(false);
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      finish(e.key === 'Enter', true);
+    }
   });
   input.addEventListener('blur', () => finish(true));
   for (const ev of ['click', 'dblclick']) input.addEventListener(ev, (e) => e.stopPropagation());
@@ -1659,7 +1719,7 @@ function bindInspector() {
     if (inspectorUndoArmed) { pushUndo(); inspectorUndoArmed = false; }
     fn(f, f.properties, f.properties.reference);
     refresh(f);
-    renderFeature(f);
+    renderEditedFeature(f);
     if (rerender) renderInspector(); else renderInspectorLive(f);
     renderList();
     markDirty();
@@ -1711,7 +1771,6 @@ function bindInspector() {
       edit((f, p) => { p.showTitle = t.checked; });
     } else if (t.id === 'i-visible') {
       edit((f, p) => { if (t.checked) delete p.hidden; else p.hidden = true; }, { rerender: true });
-      sync3d();
     } else if (t.id === 'i-box') {
       edit((f, p) => { p.style.box = t.checked; });
     } else if (t.id === 'i-ll') {
@@ -1775,7 +1834,7 @@ function runFit(mode, f) {
         if (!res.fits) return show(false, `<b>Doesn't fit</b> in ${esc(area.properties.name)} at this size${r.clearance ? ' and clearance' : ''}. Try <i>Largest fit</i>.`);
         pushUndo();
         Object.assign(r, { center: res.center, rotation: r.shape === 'circle' ? r.rotation : res.rotation });
-        refresh(f); renderFeature(f); renderInspectorLive(f); markDirty();
+        refresh(f); renderEditedFeature(f); renderInspectorLive(f); markDirty();
         show(true, `<b>Fits ✓</b> Moved to the roomiest spot: <b>${esc(fmtL(res.slackM))}</b> to spare at the tightest point.`);
       } else if (mode === 'largest') {
         const res = geo.largestFit(area.geometry, opts);
@@ -2454,6 +2513,7 @@ function save({ asCopy = false } = {}) {
 }
 function loadSite(site, { keepView = false } = {}) {
   if (state.draft) cancelDraft();
+  $('#items-filter').value = '';
   clearTimeout(draftTimer);
   state.site = {
     id: site.id, name: site.name, address: site.address || '', addressAuto: site.addressAuto !== false,
@@ -2840,7 +2900,7 @@ function bindChrome() {
   $('#show-3d').checked = state.show3d;
   $('#show-3d').onchange = (e) => set3d(e.target.checked);
   $('#show-ballast').checked = state.showBallast;
-  $('#show-ballast').onchange = (e) => { state.showBallast = e.target.checked; ls.set('litemap:ballast', state.showBallast); syncAllViews(); renderGhost(); };
+  $('#show-ballast').onchange = (e) => { state.showBallast = e.target.checked; ls.set('litemap:ballast', state.showBallast); syncAllViews(); renderGhost(); schedule3d(); };
   $('#site-addr').addEventListener('click', editAddress);
   renderAddress();
   $('#site-name').addEventListener('input', (e) => {
@@ -2875,17 +2935,39 @@ function bindChrome() {
   };
   $('#catalog-list').onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-obj],[data-model]')) { e.preventDefault(); e.target.click(); } };
 
+  const itemsToggle = $('#items-toggle');
+  const itemsPanel = $('#items-panel');
+  itemsToggle.onclick = (e) => {
+    const focus = e.detail === 0 || !matchMedia('(max-width: 820px)').matches;
+    setItemsOpen(itemsPanel.hidden, { focus });
+  };
+  $('#items-filter').oninput = renderList;
+  $('.items-drawer').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || itemsPanel.hidden) return;
+    e.preventDefault();
+    setItemsOpen(false);
+  });
   $('#feature-list').addEventListener('click', (e) => {
     const li = e.target.closest('li[data-id]');
-    if (!li) return;
-    if (e.target.closest('[data-vis]')) { setHidden(li.dataset.id, !byId(li.dataset.id)?.properties.hidden); return; }
-    select(li.dataset.id);
+    const f = li && byId(li.dataset.id);
+    if (!f) return;
+    if (e.target.closest('[data-vis]')) {
+      setHidden(f.id, !f.properties.hidden);
+      itemRow(f.id)?.querySelector('[data-vis]')?.focus();
+    } else if (e.target.closest('[data-zoom]')) {
+      zoomTo([f]);
+      setItemsOpen(false);
+    } else if (e.target.closest('.feature-name')) {
+      select(f.id);
+      if (matchMedia('(max-width: 820px)').matches) setItemsOpen(false);
+    }
   });
   $('#feature-list').addEventListener('dblclick', (e) => {
     const li = e.target.closest('li[data-id]');
-    if (!li || e.target.closest('[data-vis]')) return;
-    if (e.target.closest('.name') && !READONLY && byId(li.dataset.id)?.properties.kind !== 'text') renameInList(li);
-    else zoomTo([byId(li.dataset.id)]);
+    const f = li && byId(li.dataset.id);
+    if (!f || !e.target.closest('.feature-name')) return;
+    if (e.target.closest('.name') && !READONLY && f.properties.kind !== 'text') renameInList(li);
+    else zoomTo([f]);
   });
 
   $('#file-input').onchange = (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
@@ -3036,6 +3118,7 @@ async function initMap() {
     if (imagery.enhance === 'ai') setEnhance('sharpen');
   });
   map.once('load', ensureLayers);
+  new ResizeObserver(() => map.resize()).observe($('#map'));
   // Input and site loading don't need tiles: shapes are buffered until the layer exists.
   bindPointer();
   boot();
