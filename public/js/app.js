@@ -71,20 +71,21 @@ let mapConfig = null;
 let scaleControl = null;
 
 /* ================================================================ API */
-async function api(method, path, body) {
+async function api(method, path, body, { version } = {}) {
   const headers = { Accept: 'application/json' };
+  if (version) headers['If-Match'] = version;
   const raw = body instanceof Blob;
   if (body !== undefined) headers['Content-Type'] = raw ? body.type : 'application/json';
   if (state.apiKey) headers['X-API-Key'] = state.apiKey;
   const res = await fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
   if (res.status === 401) {
     const key = prompt('This LiteMap server requires an API key:');
-    if (key) { state.apiKey = key.trim(); ls.set('litemap:apiKey', state.apiKey); return api(method, path, body); }
+    if (key) { state.apiKey = key.trim(); ls.set('litemap:apiKey', state.apiKey); return api(method, path, body, { version }); }
     throw new Error('API key required');
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error?.message || `${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error?.message || `${res.status} ${res.statusText}`), { status: res.status });
   return data;
 }
 
@@ -249,16 +250,46 @@ function changed({ ids, all, dirty = true } = {}) {
   renderInspector();
   if (dirty) markDirty();
 }
+let editRevision = 0;
 function markDirty() {
+  editRevision++;
   state.dirty = true;
-  $('#dirty').hidden = false;
+  renderSaveStatus();
   saveDraftSoon();
   emitChangeSoon();
 }
 let draftTimer;
+const draftKey = (id) => id ? `litemap:draft:${id}` : 'litemap:draft:new';
+function readSiteDraft(id) {
+  const legacy = ls.get('litemap:draft');
+  return ls.get(draftKey(id)) || ((legacy?.site?.id ?? null) === id ? legacy : null);
+}
+function clearSiteDraft(id) {
+  if (EMBED || READONLY) return;
+  ls.del(draftKey(id));
+  const legacy = ls.get('litemap:draft');
+  if (legacy && (legacy.site?.id ?? null) === id) ls.del('litemap:draft');
+}
 function saveDraftSoon() {
+  if (EMBED || READONLY) return;
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => { if (!EMBED) ls.set('litemap:draft', { site: state.site, features: state.features }); }, 400);
+  draftTimer = setTimeout(() => {
+    ls.set(draftKey(state.site.id), { site: state.site, features: state.features });
+  }, 400);
+}
+function restoreSiteDraft() {
+  if (EMBED || READONLY) return;
+  const draft = readSiteDraft(state.site.id);
+  if (!draft?.site || !Array.isArray(draft.features)) return;
+  saveConflict = Boolean(state.site.id && draft.site.updatedAt !== state.site.updatedAt);
+  state.site = { ...state.site, ...draft.site };
+  state.features = draft.features.map((f, i) => normalize(f, i));
+  $('#site-name').value = state.site.name;
+  renderSiteName();
+  renderAddress();
+  changed({ all: true });
+  zoomTo(state.features);
+  toast(saveConflict ? 'Restored your draft. The saved site changed elsewhere.' : 'Restored your unsaved work');
 }
 
 /* ================================================================ map views */
@@ -1791,7 +1822,11 @@ function setMapType(t) {
 function setUnits(u) {
   state.units = u === 'metric' ? 'metric' : 'imperial';
   ls.set('litemap:units', state.units);
-  $$('#units button').forEach((b) => b.classList.toggle('on', b.dataset.units === state.units));
+  $$('#units button').forEach((b) => {
+    const active = b.dataset.units === state.units;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
   scaleControl?.setUnit(state.units);
   syncAllViews();
   renderList();
@@ -2304,43 +2339,103 @@ function siteBody() {
     units: state.units, view: currentView(), features: { type: 'FeatureCollection', features: state.features },
   };
 }
-async function save() {
-  if (READONLY) return;
-  if (document.activeElement?.classList.contains('site-addr-input')) document.activeElement.blur(); // commit an address being typed
-  const btn = $('#btn-save');
-  btn.disabled = true;
-  try {
-    const site = state.site.id ? await api('PUT', `/sites/${state.site.id}`, siteBody()) : await api('POST', '/sites', siteBody());
-    loadSite(site, { keepView: true });
-    toast('Saved');
-    post('litemap:saved', { siteId: site.id, site });
-  } catch (e) {
-    toast(`Save failed: ${e.message}`, true);
-  } finally {
-    btn.disabled = false;
+let pendingSave = null;
+let saveConflict = false;
+
+function renderSaveStatus() {
+  const status = $('#save-status');
+  const unsaved = state.dirty || !state.site.id;
+  const key = pendingSave ? 'saving' : saveConflict ? 'conflict' : unsaved ? 'unsaved' : 'saved';
+  const labels = { saving: 'Saving…', conflict: 'Changed elsewhere', unsaved: 'Unsaved', saved: 'Saved' };
+  if (status.dataset.state !== key) {
+    status.dataset.state = key;
+    status.textContent = labels[key];
   }
+  $('#btn-save').disabled = Boolean(pendingSave) || saveConflict;
+  $('[data-act="save-copy"]').hidden = !saveConflict;
+}
+
+function updateSiteUrl() {
+  if (EMBED) return;
+  const url = new URL(location.href);
+  if (state.site.id) url.searchParams.set('site', state.site.id);
+  else url.searchParams.delete('site');
+  history.replaceState(null, '', url);
+}
+
+function renderSiteName() {
+  $('#site-menu-name').textContent = state.site.name;
+  document.title = `${state.site.name} · LiteMap`;
+}
+
+function save({ asCopy = false } = {}) {
+  if (READONLY) return Promise.resolve(false);
+  if (pendingSave) return pendingSave;
+  if (saveConflict && !asCopy) {
+    toast('This site changed elsewhere. Open it again or save as a copy from the site menu.', true);
+    return Promise.resolve(false);
+  }
+  if (document.activeElement?.classList.contains('site-addr-input')) document.activeElement.blur();
+  const editing = state.site;
+  const revision = editRevision;
+  const previousId = editing.id;
+  const id = asCopy ? null : previousId;
+  const body = siteBody();
+  if (asCopy) body.name = `${body.name.slice(0, 193)} (copy)`;
+  pendingSave = api(id ? 'PUT' : 'POST', id ? `/sites/${encodeURIComponent(id)}` : '/sites', body, { version: id && editing.updatedAt })
+    .then((site) => {
+      if (state.site !== editing) return false;
+      Object.assign(editing, { id: site.id, updatedAt: site.updatedAt, metadata: site.metadata || {} });
+      saveConflict = false;
+      clearSiteDraft(previousId);
+      if (revision === editRevision && !drag?.moved) {
+        Object.assign(editing, { name: site.name, address: site.address || '', addressAuto: site.addressAuto !== false });
+        state.dirty = false;
+        clearTimeout(draftTimer);
+        $('#site-name').value = editing.name;
+        renderSiteName();
+        renderAddress();
+      } else {
+        markDirty();
+      }
+      updateSiteUrl();
+      emitChangeSoon();
+      toast(state.dirty ? 'Saved. Newer edits are still unsaved.' : asCopy ? 'Saved as a copy' : 'Saved');
+      post('litemap:saved', { siteId: site.id, site });
+      return !state.dirty;
+    })
+    .catch((e) => {
+      if (state.site !== editing) return false;
+      if (e.status === 409) {
+        saveConflict = true;
+        toast('This site changed elsewhere. Open it again or save as a copy from the site menu.', true);
+      } else toast(`Save failed: ${e.message}`, true);
+      return false;
+    })
+    .finally(() => {
+      pendingSave = null;
+      renderSaveStatus();
+    });
+  renderSaveStatus();
+  return pendingSave;
 }
 function loadSite(site, { keepView = false } = {}) {
-  const sameSite = keepView && site.id && (state.site.id === site.id || state.site.id == null);
-  const keepSel = sameSite ? state.selectedId : null;
+  if (state.draft) cancelDraft();
+  clearTimeout(draftTimer);
   state.site = {
     id: site.id, name: site.name, address: site.address || '', addressAuto: site.addressAuto !== false,
-    description: site.description || '', tags: site.tags || [], metadata: site.metadata || {},
+    description: site.description || '', tags: site.tags || [], metadata: site.metadata || {}, updatedAt: site.updatedAt,
   };
   state.features = (site.features?.features || []).map((f, i) => normalize(f, i));
-  if (!sameSite) undoStack.length = 0;
-  state.selectedId = keepSel && byId(keepSel) ? keepSel : null;
+  undoStack.length = 0;
+  state.selectedId = null;
   state.dirty = false;
-  $('#dirty').hidden = true;
+  saveConflict = false;
+  renderSaveStatus();
   $('#site-name').value = state.site.name;
+  renderSiteName();
   renderAddress();
-  document.title = `${state.site.name} · LiteMap`;
-  if (!EMBED && site.id) {
-    const u = new URL(location.href);
-    u.searchParams.set('site', site.id);
-    history.replaceState(null, '', u);
-    ls.del('litemap:draft');
-  }
+  updateSiteUrl();
   if (site.view?.mapType) setMapType(site.view.mapType);
   changed({ all: true, dirty: false });
   if (!keepView && map) {
@@ -2356,7 +2451,10 @@ function renderAddress() {
   const { address, addressAuto } = state.site;
   btn.classList.toggle('empty', !address);
   btn.querySelector('span').textContent = address || (READONLY ? '' : state.site.id ? 'Add address' : 'Address is found when you save');
-  btn.hidden = READONLY && !address;
+  btn.hidden = READONLY || Boolean($('.site-addr-input'));
+  const display = $('#site-addr-readonly');
+  display.hidden = !READONLY;
+  display.textContent = address || 'No address';
   btn.title = address
     ? `${address}
 ${addressAuto ? 'Found from the site location' : 'Typed in'}${READONLY ? '' : ' · click to edit'}`
@@ -2390,23 +2488,41 @@ function editAddress() {
     renderAddress();
   };
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      finish(e.key === 'Enter');
+      btn.focus();
+    }
   });
   input.addEventListener('blur', () => finish(true));
 }
 
-async function openSite(id) {
-  try { loadSite(await api('GET', `/sites/${encodeURIComponent(id)}`)); } catch (e) { toast(`Could not open site: ${e.message}`, true); }
+async function openSite(id, { discard = false } = {}) {
+  const editing = state.site;
+  const revision = editRevision;
+  try {
+    const site = await api('GET', `/sites/${encodeURIComponent(id)}`);
+    if (state.site !== editing || revision !== editRevision) return false;
+    if (discard) clearSiteDraft(editing.id);
+    loadSite(site);
+    return true;
+  } catch (e) {
+    toast(`Could not open site: ${e.message}`, true);
+    return false;
+  }
 }
 function newSite() {
-  if (state.dirty && state.features.length && !confirm('Discard unsaved changes?')) return false;
-  const u = new URL(location.href);
-  u.searchParams.delete('site');
-  history.replaceState(null, '', u);
+  if (state.dirty && !confirm('Discard unsaved changes?')) return false;
+  clearSiteDraft(state.site.id);
   loadSite({ ...blankSite(), features: { features: [] } }, { keepView: true });
-  ls.del('litemap:draft');
-  if (!READONLY) { const name = $('#site-name'); name.focus(); name.select(); }
+  if (!READONLY) {
+    const toggle = $('#site-menu-toggle');
+    if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+    const name = $('#site-name');
+    name.focus();
+    name.select();
+  }
   toast('New site started. Name it, then search for the address.');
   return true;
 }
@@ -2429,13 +2545,20 @@ async function showSites() {
     const open = e.target.closest('[data-open]')?.dataset.open;
     const del = e.target.closest('[data-del]')?.dataset.del;
     if (open) {
-      if (state.dirty && state.features.length && !confirm('Discard unsaved changes?')) return;
+      if (state.dirty && !confirm('Discard unsaved changes?')) return;
       dlg.close();
-      openSite(open);
+      openSite(open, { discard: state.dirty }).then((loaded) => { if (loaded) restoreSiteDraft(); });
     }
     if (del && confirm('Delete this site permanently?')) {
-      await api('DELETE', `/sites/${del}`).catch((err) => toast(err.message, true));
-      if (del === state.site.id) state.site.id = null;
+      try { await api('DELETE', `/sites/${encodeURIComponent(del)}`); } catch (err) { return toast(err.message, true); }
+      if (del === state.site.id) {
+        clearSiteDraft(state.site.id);
+        state.site.id = null;
+        state.site.updatedAt = undefined;
+        saveConflict = false;
+        updateSiteUrl();
+        markDirty();
+      }
       render();
     }
   };
@@ -2509,7 +2632,7 @@ async function importFile(file) {
     pushUndo();
     const ids = new Set(state.features.map((f) => f.id));
     added.forEach((f) => { if (ids.has(f.id)) f.id = newId(); state.features.push(f); });
-    if (data.properties?.name && state.site.name === 'Untitled site') { state.site.name = data.properties.name; $('#site-name').value = state.site.name; }
+    if (data.properties?.name && state.site.name === 'Untitled site') { state.site.name = data.properties.name; $('#site-name').value = state.site.name; renderSiteName(); }
     changed({ all: true });
     zoomTo(added);
     toast(`Imported ${added.length} feature${added.length > 1 ? 's' : ''}`);
@@ -2519,21 +2642,36 @@ async function importFile(file) {
 }
 
 async function menuAction(act) {
-  $('#menu-panel').hidden = true;
   switch (act) {
     case 'new': return newSite();
+    case 'open': return showSites();
+    case 'save-copy': return save({ asCopy: true });
     case 'import': return $('#file-input').click();
     case 'export-geojson': return exportGeoJSON();
     case 'export-csv': return exportCSV();
     case 'copy-summary': return copy(summaryText(), 'Summary');
     case 'copy-link':
+    case 'copy-view-link':
+    case 'copy-embed': {
       if (!state.site.id) return toast('Save the site first');
-      return copy(`${location.origin}/?site=${state.site.id}`, 'Link');
-    case 'copy-embed':
-      if (!state.site.id) return toast('Save the site first');
-      return copy(`<iframe src="${location.origin}/?embed=1&site=${state.site.id}" width="100%" height="600" style="border:0;border-radius:12px" allow="geolocation" title="${esc(state.site.name)}"></iframe>`, 'Embed code');
+      const url = new URL(location.pathname, location.origin);
+      url.searchParams.set('site', state.site.id);
+      if (act === 'copy-link') return copy(url.href, 'Link');
+      url.searchParams.set('readonly', '1');
+      if (act === 'copy-view-link') return copy(url.href, 'View-only link');
+      const host = prompt('Enter the URL of the website that will host the embed:', location.origin);
+      if (host === null) return undefined;
+      let parent;
+      try { parent = new URL(host); } catch { return toast('Enter a valid website URL.', true); }
+      if (!['http:', 'https:'].includes(parent.protocol)) return toast('Enter an HTTP or HTTPS website URL.', true);
+      url.searchParams.set('embed', '1');
+      url.searchParams.set('origin', parent.origin);
+      return copy(`<iframe src="${esc(url.href)}" width="100%" height="600" style="border:0;border-radius:12px" allow="geolocation" title="${esc(state.site.name)}"></iframe>`, 'Embed code');
+    }
     case 'snapshot':
-      if (!state.site.id || state.dirty) { if (!confirm('Save the site first?')) return; await save(); }
+      if (!state.site.id || state.dirty) {
+        if (READONLY || !confirm('Save the site first?') || !await save()) return undefined;
+      }
       try {
         const { url } = await api('GET', `/sites/${state.site.id}/snapshot?size=640x480&scale=2&mapType=${state.mapType}`);
         window.open(url, '_blank', 'noopener');
@@ -2602,6 +2740,46 @@ function bindMessages() {
 /* ================================================================ chrome bindings */
 function openPanel() { $('#panel').classList.add('open'); }
 
+function bindHeaderMenus() {
+  let openToggle = null;
+  const panelFor = (toggle) => document.getElementById(toggle.getAttribute('aria-controls'));
+  function close({ restoreFocus = false } = {}) {
+    if (!openToggle) return;
+    const toggle = openToggle;
+    openToggle = null;
+    toggle.setAttribute('aria-expanded', 'false');
+    panelFor(toggle).hidden = true;
+    if (restoreFocus) toggle.focus();
+  }
+
+  $$('.disclosure > button[aria-controls]').forEach((toggle) => {
+    toggle.addEventListener('click', () => {
+      const alreadyOpen = openToggle === toggle;
+      close();
+      if (alreadyOpen) return;
+      openToggle = toggle;
+      toggle.setAttribute('aria-expanded', 'true');
+      panelFor(toggle).hidden = false;
+    });
+    panelFor(toggle).addEventListener('click', (event) => {
+      const action = event.target.closest('[data-act]');
+      if (!action && !event.target.closest('a')) return;
+      close({ restoreFocus: true });
+      if (action) menuAction(action.dataset.act);
+    });
+  });
+  function closeOutside(event) {
+    if (openToggle && !openToggle.parentElement.contains(event.target)) close();
+  }
+  document.addEventListener('click', closeOutside, true);
+  document.addEventListener('focusin', closeOutside);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !openToggle || event.defaultPrevented) return;
+    event.preventDefault();
+    close({ restoreFocus: true });
+  });
+}
+
 function bindChrome() {
   bindImagery();
   bindPen();
@@ -2609,9 +2787,8 @@ function bindChrome() {
   $$('.tool[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
   $('#btn-undo').onclick = undo;
   $('#btn-fit').onclick = () => zoomTo(state.features);
-  $('#btn-save').onclick = save;
-  $('#btn-sites').onclick = showSites;
-  $('#btn-new').onclick = () => newSite();
+  $('#btn-save').onclick = () => save();
+  renderSaveStatus();
   $('#units').onclick = (e) => { const u = e.target.closest('[data-units]')?.dataset.units; if (u) setUnits(u); };
   $('#map-type').onchange = (e) => {
     setMapType(e.target.value);
@@ -2627,14 +2804,16 @@ function bindChrome() {
   $('#show-ballast').onchange = (e) => { state.showBallast = e.target.checked; ls.set('litemap:ballast', state.showBallast); syncAllViews(); renderGhost(); };
   $('#site-addr').addEventListener('click', editAddress);
   renderAddress();
-  $('#site-name').addEventListener('input', (e) => { state.site.name = e.target.value || 'Untitled site'; document.title = `${state.site.name} · LiteMap`; markDirty(); });
+  $('#site-name').addEventListener('input', (e) => {
+    state.site.name = e.target.value || 'Untitled site';
+    renderSiteName();
+    markDirty();
+  });
   if (READONLY) $('#site-name').readOnly = true;
   $('#panel-grip').onclick = () => $('#panel').classList.toggle('open');
 
-  $('#btn-more').onclick = (e) => { e.stopPropagation(); $('#menu-panel').hidden = !$('#menu-panel').hidden; };
-  $('#menu-panel').onclick = (e) => { const a = e.target.closest('[data-act]'); if (a) menuAction(a.dataset.act); };
+  bindHeaderMenus();
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.menu')) $('#menu-panel').hidden = true;
     if (!e.target.closest('.search')) $('#search-results').hidden = true;
   });
 
@@ -2678,6 +2857,7 @@ function bindChrome() {
   });
 
   window.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
@@ -2711,7 +2891,7 @@ function bindChrome() {
       default:
     }
   });
-  window.addEventListener('beforeunload', (e) => { if (state.dirty && state.features.length && !EMBED) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => { if (state.dirty && !EMBED) e.preventDefault(); });
 }
 
 /* ================================================================ map boot */
@@ -2831,20 +3011,7 @@ async function boot() {
   await loadCatalog();
   if (!EMBED) { loadObjects({ quiet: true }); loadModels().then(openModelFromUrl); }
   const siteId = params.get('site');
-  if (siteId) {
-    await openSite(siteId);
-  } else {
-    const draft = !EMBED && ls.get('litemap:draft');
-    if (draft?.features?.length) {
-      state.site = { ...blankSite(), ...draft.site };
-      state.features = draft.features.map((f, i) => normalize(f, i));
-      $('#site-name').value = state.site.name;
-      renderAddress();
-      changed({ all: true });
-      zoomTo(state.features);
-      toast('Restored your unsaved work');
-    }
-  }
+  if (!siteId || await openSite(siteId)) restoreSiteDraft();
   post('litemap:ready', { siteId: state.site.id, readonly: READONLY });
 }
 
