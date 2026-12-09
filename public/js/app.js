@@ -41,6 +41,8 @@ const state = {
   features: [],
   selectedId: null,
   tool: 'select',
+  placeOnce: false,
+  placed: false,
   units: params.get('units') || ls.get('litemap:units', 'imperial'),
   mapType: ls.get('litemap:mapType', 'hybrid'),
   showLabels: ls.get('litemap:labels', true),
@@ -101,7 +103,7 @@ function toast(msg, err = false) {
 function hint(html) {
   const h = $('#hint');
   h.hidden = !html;
-  h.innerHTML = html || '';
+  if (h.innerHTML !== (html || '')) h.innerHTML = html || '';
 }
 function download(name, text, type) {
   const a = document.createElement('a');
@@ -666,7 +668,7 @@ function startOrExtendDraft(ll, ev) {
   renderDraft();
 }
 
-function finishDraft() {
+function finishDraft({ switching = false } = {}) {
   const d = state.draft;
   if (!d) return;
   const min = d.kind === 'area' ? 3 : 2;
@@ -677,8 +679,8 @@ function finishDraft() {
     ? { type: 'Polygon', coordinates: [geo.closeRing(d.coords)] }
     : { type: 'LineString', coordinates: d.coords };
   const f = normalize({ type: 'Feature', geometry, properties: { kind: d.kind, name: nextName(d.kind) } });
-  setTool('select');
-  addFeature(f);
+  if (switching) addFeature(f);
+  else completePlacement(f);
 }
 function cancelDraft() {
   state.draft = null;
@@ -720,8 +722,7 @@ function placeReference(ll) {
     },
   });
   clearScratch('__ghost');
-  setTool('select');
-  addFeature(f);
+  completePlacement(f);
 }
 
 function renderGhost() {
@@ -771,7 +772,7 @@ function bindPointer() {
   el.addEventListener('pointerdown', (e) => {
     activePointers.add(e.pointerId);
     if (activePointers.size > 1) { press = null; return; }
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.pointerType === 'mouse' && e.button !== 0) || !$('#add-palette').hidden) return;
     const h = e.target.closest?.('[data-handle]');
     if (h && !READONLY) {
       e.stopPropagation();
@@ -875,8 +876,7 @@ function finishStroke() {
 }
 
 function placeText(ll) {
-  setTool('select');
-  addFeature(normalize({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { kind: 'text', text: 'Text', color: '#ffffff', style: { size: 16, box: true } } }));
+  completePlacement(normalize({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { kind: 'text', text: 'Text', color: '#ffffff', style: { size: 16, box: true } } }), { edit: true });
   setTimeout(() => { const t = $('#i-text'); if (t) { t.focus(); t.select(); } }, 0);
 }
 
@@ -890,8 +890,7 @@ function onMapClick(e, target) {
       startOrExtendDraft(ll, e);
       break;
     case 'marker':
-      setTool('select');
-      addFeature(normalize({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { kind: 'marker', name: nextName('marker') } }));
+      completePlacement(normalize({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { kind: 'marker', name: nextName('marker') } }));
       break;
     case 'reference':
       placeReference(ll);
@@ -1056,11 +1055,34 @@ function removeVertex(fid, index) {
 }
 
 /* ================================================================ tools & selection */
-function setTool(tool) {
-  if (READONLY && tool !== 'select') tool = 'select';
-  if (state.draft && tool !== state.tool) finishDraft();
+const addToggle = $('#btn-add');
+const addIcon = $('svg', addToggle).cloneNode(true);
+const paletteTools = new Map($$('#add-palette [data-tool]').map((button) => [button.dataset.tool, button]));
+
+function completePlacement(feature, { edit = false } = {}) {
+  const once = state.placeOnce;
+  if (once) setTool('select');
+  else state.placed = true;
+  addFeature(feature, { select: once || edit });
+  updateHint();
+}
+
+function setTool(tool, { once = false } = {}) {
+  if (READONLY || (tool !== 'select' && !paletteTools.has(tool))) tool = 'select';
+  if (state.draft && tool !== state.tool) finishDraft({ switching: true });
   state.tool = tool;
-  $$('.tool[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
+  state.placeOnce = once;
+  state.placed = false;
+  const selectButton = $('.toolbar [data-tool="select"]');
+  selectButton.classList.toggle('on', tool === 'select');
+  selectButton.setAttribute('aria-pressed', String(tool === 'select'));
+  const active = paletteTools.get(tool);
+  for (const [key, button] of paletteTools) button.setAttribute('aria-pressed', String(key === tool));
+  const label = active ? $('span', active).textContent : 'Add';
+  $('span', addToggle).textContent = label;
+  $('svg', addToggle).replaceWith((active ? $('svg', active) : addIcon).cloneNode(true));
+  addToggle.classList.toggle('on', Boolean(active));
+  addToggle.setAttribute('aria-label', active ? `Add to map (${label} active)` : 'Add to map');
   $('#map').classList.toggle('drawing', tool !== 'select');
   $('#catalog').hidden = tool !== 'reference';
   $('#pen').hidden = tool !== 'drawing';
@@ -1071,6 +1093,7 @@ function setTool(tool) {
   if (tool === 'drawing') { renderPen(); openPanel(); }
   if (tool !== 'reference') clearScratch('__ghost');
   if (tool !== 'select' && state.selectedId) select(null);
+  if (['distance', 'area', 'marker', 'text'].includes(tool)) $('#panel').classList.remove('open');
   if (tool === 'imagine') { renderImagine(); drawImagineBox(); openPanel(); }
   if (tool === 'reference') { renderCatalog(); openPanel(); if (!state.objectsLoaded && !EMBED) loadObjects(); }
   updateHint();
@@ -1079,13 +1102,21 @@ function setTool(tool) {
 function updateHint() {
   const d = state.draft;
   const t = state.tool;
-  if (t === 'distance') hint(d?.coords.length ? 'Click to add points · click the last point or <kbd>Enter</kbd> to finish · <kbd>Backspace</kbd> undo point · <kbd>Esc</kbd> cancel' : 'Click the map to start measuring a distance');
-  else if (t === 'area') hint(d?.coords.length >= 3 ? 'Click the first point or press <kbd>Enter</kbd> to close the area · <kbd>Esc</kbd> cancel' : 'Click the map to outline an area');
-  else if (t === 'marker') hint('Click to drop a pin');
-  else if (t === 'text') hint('Click where the text box should go');
+  const points = d?.coords.length ?? 0;
+  const needed = t === 'area' ? 3 : 2;
+  $('#draft-controls').hidden = !points;
+  $('#draft-done').disabled = points < needed;
+  const again = (label) => `Click to place another ${label} · <kbd>Esc</kbd> when done`;
+  if (t === 'distance' || t === 'area') {
+    if (points) hint(points >= needed
+      ? 'Add another point or press <kbd>Enter</kbd> to finish'
+      : t === 'area' ? 'Add at least three points to outline the area' : 'Add a second point to measure the distance');
+    else hint(state.placed ? again(t === 'area' ? 'area' : 'distance') : t === 'area' ? 'Click the map to outline an area' : 'Click the map to start measuring a distance');
+  } else if (t === 'marker') hint(state.placed ? again('pin') : 'Click to drop a pin');
+  else if (t === 'text') hint(state.placed ? again('text box') : 'Click where the text box should go');
   else if (t === 'drawing') hint('Drag to draw · pick colour and width in the panel · <kbd>Esc</kbd> to stop drawing (the map pans again)');
   else if (t === 'imagine') hint('The dashed box shows the tiles that will be redrawn · pan or click the map to move it · describe the change in the panel');
-  else if (t === 'reference') hint(state.template ? `Click to place <b>${esc(state.template.name)}</b>` : 'Pick an object in the panel, then click the map');
+  else if (t === 'reference') hint(state.template ? (state.placed ? again(esc(state.template.name)) : `Click to place <b>${esc(state.template.name)}</b>`) : 'Pick an object in the panel, then click the map');
   else if (state.selectedId && !READONLY && byId(state.selectedId)?.properties.reference?.objectId) hint(byId(state.selectedId).properties.reference.lockAspect ? 'Drag a corner to scale · <kbd>Shift</kbd>-drag stretches · ↻ rotates · ✥ moves' : 'Drag a corner to stretch · <kbd>Shift</kbd>-drag keeps proportions · ↻ rotates · ✥ moves');
   else if (state.selectedId && !READONLY) hint('Drag handles to edit · <kbd>Shift</kbd> constrains · <kbd>Alt</kbd>-click a vertex to delete it · <kbd>Del</kbd> removes');
   else hint('');
@@ -1108,7 +1139,7 @@ function renderList() {
   const ul = $('#feature-list');
   const fs = state.features;
   if (!fs.length) {
-    ul.innerHTML = `<li class="empty" style="display:block">${READONLY ? 'No measurements on this site.' : 'Pick a tool on the left to measure a distance, outline an area, or drop a to-scale object.'}</li>`;
+    ul.innerHTML = `<li class="empty" style="display:block">${READONLY ? 'No measurements on this site.' : 'Use Add to measure, place objects, or mark up the map.'}</li>`;
     $('#totals').innerHTML = '';
     return;
   }
@@ -1232,9 +1263,8 @@ async function buildTent() {
     id: stock?.id || 'tent-custom', category: REFERENCE_BY_ID['tent-custom'].category, name: tentName(res.width, res.length),
     shape: 'rect', width: res.width, length: res.length, color: res.color, tent: res.tent || undefined, built: true,
   };
-  if (state.tool !== 'reference') setTool('reference');
-  renderCatalog();
-  updateHint();
+  setTool('reference');
+  $('#panel').classList.remove('open');
   toast('Click the map to place your tent');
 }
 
@@ -1323,6 +1353,7 @@ async function uploadObject(file) {
   state.objects = [obj, ...state.objects.filter((o) => o.id !== obj.id)];
   state.template = objTemplate(obj);
   setTool('reference');
+  $('#panel').classList.remove('open');
   toast(`Saved “${obj.name}” to My objects. Click the map to place it.`);
 }
 
@@ -2118,7 +2149,9 @@ function renderImageryBadge() {
 function renderImagery() {
   const box = $('#imagery');
   box.hidden = !imagery.open;
-  $('#btn-imagery').classList.toggle('on', imagery.open);
+  const toggle = $('#btn-imagery');
+  toggle.classList.toggle('on', imagery.open);
+  toggle.setAttribute('aria-expanded', String(imagery.open));
   if (!imagery.open) return;
   const bbox = map ? (() => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; })() : null;
   const here = (s) => !bbox || coversBox(s, bbox);
@@ -2646,6 +2679,8 @@ async function menuAction(act) {
     case 'new': return newSite();
     case 'open': return showSites();
     case 'save-copy': return save({ asCopy: true });
+    case 'build-tent': return buildTent();
+    case 'upload-object': return uploadObject();
     case 'import': return $('#file-input').click();
     case 'export-geojson': return exportGeoJSON();
     case 'export-csv': return exportCSV();
@@ -2724,7 +2759,7 @@ function bindMessages() {
           break;
         case 'litemap:fitAll': zoomTo(state.features); break;
         case 'litemap:setUnits': setUnits(m.units); break;
-        case 'litemap:setTool': setTool(m.tool); break;
+        case 'litemap:setTool': setTool(m.tool, { once: true }); break;
         case 'litemap:save': await save(); break;
         case 'litemap:getState':
           post('litemap:state', { requestId: m.requestId, siteId: state.site.id, site: state.site, dirty: state.dirty, view: currentView(), features: { type: 'FeatureCollection', features: state.features }, totals: totals() });
@@ -2740,7 +2775,7 @@ function bindMessages() {
 /* ================================================================ chrome bindings */
 function openPanel() { $('#panel').classList.add('open'); }
 
-function bindHeaderMenus() {
+function bindDisclosures() {
   let openToggle = null;
   const panelFor = (toggle) => document.getElementById(toggle.getAttribute('aria-controls'));
   function close({ restoreFocus = false } = {}) {
@@ -2762,10 +2797,11 @@ function bindHeaderMenus() {
       panelFor(toggle).hidden = false;
     });
     panelFor(toggle).addEventListener('click', (event) => {
-      const action = event.target.closest('[data-act]');
-      if (!action && !event.target.closest('a')) return;
+      const choice = event.target.closest('[data-act], [data-tool], a');
+      if (!choice) return;
       close({ restoreFocus: true });
-      if (action) menuAction(action.dataset.act);
+      if (choice.dataset.tool) setTool(choice.dataset.tool);
+      else if (choice.dataset.act) menuAction(choice.dataset.act);
     });
   });
   function closeOutside(event) {
@@ -2784,7 +2820,10 @@ function bindChrome() {
   bindImagery();
   bindPen();
   bindImagine();
-  $$('.tool[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+  $('.toolbar [data-tool="select"]').onclick = () => setTool('select');
+  $('#draft-undo').onclick = undo;
+  $('#draft-cancel').onclick = cancelDraft;
+  $('#draft-done').onclick = () => finishDraft();
   $('#btn-undo').onclick = undo;
   $('#btn-fit').onclick = () => zoomTo(state.features);
   $('#btn-save').onclick = () => save();
@@ -2812,7 +2851,7 @@ function bindChrome() {
   if (READONLY) $('#site-name').readOnly = true;
   $('#panel-grip').onclick = () => $('#panel').classList.toggle('open');
 
-  bindHeaderMenus();
+  bindDisclosures();
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.search')) $('#search-results').hidden = true;
   });
@@ -2829,8 +2868,10 @@ function bindChrome() {
     const b = e.target.closest('[data-tpl]');
     if (!mo && !ob && !b) return;
     state.template = mo ? modelTemplate(modelById(mo.dataset.model)) : ob ? objTemplate(objectById(ob.dataset.obj)) : REFERENCE_BY_ID[b.dataset.tpl];
+    state.placed = false;
     renderCatalog();
     updateHint();
+    $('#panel').classList.remove('open');
   };
   $('#catalog-list').onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-obj],[data-model]')) { e.preventDefault(); e.target.click(); } };
 
@@ -2867,11 +2908,13 @@ function bindChrome() {
     if (mod) return;
     switch (e.key) {
       case 'Escape':
-        if (state.draft) cancelDraft();
-        else if (state.tool !== 'select') setTool('select');
+        if (state.draft) {
+          cancelDraft();
+          if (!state.placeOnce) setTool('select');
+        } else if (state.tool !== 'select') setTool('select');
         else select(null);
         break;
-      case 'Enter': if (state.draft) finishDraft(); break;
+      case 'Enter': if (state.draft && !e.target.closest('button, a')) finishDraft(); break;
       case 'Backspace':
         if (state.draft) { e.preventDefault(); undo(); } else if (state.selectedId && !READONLY) deleteFeature(state.selectedId);
         break;
