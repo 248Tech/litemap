@@ -254,6 +254,7 @@ function changed({ ids, all, dirty = true } = {}) {
     if (f) renderEditedFeature(f);
   });
   renderList();
+  render3dToggle();
   renderInspector();
   if (dirty) markDirty();
 }
@@ -342,6 +343,16 @@ function renderEditedFeature(f) {
 }
 /* Tents stand up in 3D (tent3d.js custom layer) when the 3D switch is on. */
 const tents3d = tentLayer();
+function canShow3d(f) {
+  const { reference: r, hidden, kind } = f.properties;
+  return kind === 'reference' && !hidden && r && !r.objectId && (isTent(r.templateId) || has3d(r.templateId));
+}
+function render3dToggle() {
+  const button = $('#btn-3d');
+  button.hidden = !state.show3d && !state.features.some(canShow3d);
+  button.setAttribute('aria-pressed', String(state.show3d));
+  $('#show-3d').checked = state.show3d;
+}
 function sync3d() {
   // our layers exist once the style is ready (ensureLayers re-runs this then). Not isStyleLoaded():
   // that stays false while imagery tiles download, which skipped the 3D layer on slow connections.
@@ -352,7 +363,7 @@ function sync3d() {
     if (!has) map.addLayer(tents3d);
   } catch { map.once('idle', sync3d); return; } // style mid-update: try again when the map settles
   tents3d.setTents(state.features
-    .filter((f) => f.properties.kind === 'reference' && !f.properties.hidden && (isTent(f.properties.reference.templateId) || has3d(f.properties.reference.templateId)) && !f.properties.reference.objectId)
+    .filter(canShow3d)
     .map((f) => {
       const r = f.properties.reference;
       if (has3d(r.templateId)) return { center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
@@ -362,7 +373,7 @@ function sync3d() {
 function set3d(on) {
   state.show3d = on;
   ls.set('litemap:3d', on);
-  $('#show-3d').checked = on;
+  render3dToggle();
   if (map) {
     // right-drag / ctrl-drag tilts only in 3D (private Mapbox flag; the switch still tilts if it changes)
     try { map.dragRotate._pitchWithRotate = on; map.dragRotate.disable(); map.dragRotate.enable(); } catch { /* ignore */ }
@@ -1720,6 +1731,7 @@ function bindInspector() {
     fn(f, f.properties, f.properties.reference);
     refresh(f);
     renderEditedFeature(f);
+    if (f.properties.kind === 'reference') render3dToggle();
     if (rerender) renderInspector(); else renderInspectorLive(f);
     renderList();
     markDirty();
@@ -2897,8 +2909,9 @@ function bindChrome() {
   $('#show-labels').onchange = (e) => { state.showLabels = e.target.checked; ls.set('litemap:labels', state.showLabels); syncAllViews(); };
   $('#show-skins').checked = state.showSkins;
   $('#show-skins').onchange = (e) => { state.showSkins = e.target.checked; ls.set('litemap:skins', state.showSkins); syncAllViews(); renderGhost(); };
-  $('#show-3d').checked = state.show3d;
+  render3dToggle();
   $('#show-3d').onchange = (e) => set3d(e.target.checked);
+  $('#btn-3d').onclick = () => set3d(!state.show3d);
   $('#show-ballast').checked = state.showBallast;
   $('#show-ballast').onchange = (e) => { state.showBallast = e.target.checked; ls.set('litemap:ballast', state.showBallast); syncAllViews(); renderGhost(); schedule3d(); };
   $('#site-addr').addEventListener('click', editAddress);

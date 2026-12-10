@@ -137,10 +137,16 @@
       <div id="coords" class="coords"></div>
       <div id="setup" class="setup" hidden></div>
       <aside class="items-drawer" aria-label="Site items">
-        <button type="button" id="items-toggle" class="btn" aria-expanded="false" aria-controls="items-panel">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
-          <span>Items (0)</span><span class="chevron" aria-hidden="true"></span>
-        </button>
+        <div class="map-actions">
+          <button type="button" id="btn-3d" class="btn" aria-pressed="false" title="Stand tents and supported objects up in 3D" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm-8 4.5L12 12l8-4.5M12 12v9"/></svg>
+            3D objects
+          </button>
+          <button type="button" id="items-toggle" class="btn" aria-expanded="false" aria-controls="items-panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+            <span>Items (0)</span><span class="chevron" aria-hidden="true"></span>
+          </button>
+        </div>
         <section id="items-panel" class="items-panel" aria-label="Find a site item" hidden>
           <input type="search" id="items-filter" class="input" placeholder="Find an item…" aria-label="Find an item by name or type">
           <div id="totals" class="totals"></div>
