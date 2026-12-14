@@ -105,3 +105,15 @@ test('packFootprints stops with too_many_cells once its work budget is spent', (
   assert.ok(geo.packFootprints(area, { width: 5, length: 5 }).count > 0);
   assert.throws(() => geo.packFootprints(area, { width: 5, length: 5, maxWork: 100 }), (e) => e.code === 'too_many_cells');
 });
+
+test('resize handles measure the footprint independently of clearance', () => {
+  const rect = { center: KC, shape: 'rect', width: 10, length: 20, rotation: 32, clearance: 2 };
+  const corner = geo.footprintRing({ ...rect, clearance: 0 })[0];
+  const size = geo.referenceHandleSize(rect, corner);
+  near(size.width, 10, 0.03);
+  near(size.length, 20, 0.03);
+  const circle = { ...rect, shape: 'circle', width: 10 };
+  const diameter = geo.referenceHandleSize(circle, geo.offset(KC, 5, 90));
+  near(diameter.width, 10, 0.001);
+  near(diameter.length, 10, 0.001);
+});

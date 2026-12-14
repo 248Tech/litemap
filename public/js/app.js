@@ -352,6 +352,18 @@ function render3dToggle() {
   button.hidden = !state.show3d && !state.features.some(canShow3d);
   button.setAttribute('aria-pressed', String(state.show3d));
   $('#show-3d').checked = state.show3d;
+  renderAddressOverlay();
+}
+
+let showAddressOverlay = false;
+let searchedAddress = '';
+function renderAddressOverlay() {
+  const button = $('#btn-address-overlay');
+  button.hidden = !state.show3d;
+  button.setAttribute('aria-pressed', String(showAddressOverlay));
+  const overlay = $('#address-overlay');
+  overlay.hidden = !state.show3d || !showAddressOverlay;
+  overlay.textContent = searchedAddress || state.site.address || 'Search for an address or add one in the site menu.';
 }
 function sync3d() {
   // our layers exist once the style is ready (ensureLayers re-runs this then). Not isStyleLoaded():
@@ -366,8 +378,8 @@ function sync3d() {
     .filter(canShow3d)
     .map((f) => {
       const r = f.properties.reference;
-      if (has3d(r.templateId)) return { center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
-      return { center: r.center, rotation: r.rotation, width: r.width, length: r.length, tent: r.tent, color: skinTint(r, f.properties.color) || '#f6f6f3', ballast: state.showBallast };
+      if (has3d(r.templateId)) return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
+      return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, tent: r.tent, color: skinTint(r, f.properties.color) || '#f6f6f3', ballast: state.showBallast };
     }));
 }
 function set3d(on) {
@@ -937,7 +949,15 @@ function onMapClick(e, target) {
     case 'drawing':
       break;
     default:
-      select(fidEl && fidEl.dataset.fid !== '__draft' ? fidEl.dataset.fid : hitTest(ll, e));
+      if (fidEl && fidEl.dataset.fid !== '__draft') select(fidEl.dataset.fid);
+      else {
+        const rect = mapRect();
+        const model = state.show3d && tents3d.pick(
+          2 * (e.clientX - rect.left) / rect.width - 1,
+          1 - 2 * (e.clientY - rect.top) / rect.height,
+        );
+        select(model || hitTest(ll, e));
+      }
   }
 }
 
@@ -1023,20 +1043,17 @@ function applyDrag(e) {
     p.reference.rotation = geo.normDeg(Math.round(rot * 10) / 10);
   } else if (d.type === 'resize') {
     const r = p.reference, r0 = d.ref0;
-    const [x, y] = geo.localFrame(r.center).toXY(ll);
+    const { width, length } = geo.referenceHandleSize(r, ll);
     if (r.shape === 'circle') {
-      r.width = r.length = Math.max(0.1, 2 * Math.hypot(x, y) - 2 * r.clearance);
+      r.width = r.length = Math.max(0.1, width);
     } else {
-      const t = (r.rotation * Math.PI) / 180;
-      const u = Math.abs(x * Math.cos(t) - y * Math.sin(t)) * 2 - 2 * r.clearance;
-      const w = Math.abs(x * Math.sin(t) + y * Math.cos(t)) * 2 - 2 * r.clearance;
       if (r.objectId && r.lockAspect ? !e.shiftKey : e.shiftKey) {
-        const s = Math.max(u / r0.width, w / r0.length);
+        const s = Math.max(width / r0.width, length / r0.length);
         r.width = Math.max(0.1, r0.width * s);
         r.length = Math.max(0.1, r0.length * s);
       } else {
-        r.width = Math.max(0.1, u);
-        r.length = Math.max(0.1, w);
+        r.width = Math.max(0.1, width);
+        r.length = Math.max(0.1, length);
       }
     }
   }
@@ -1963,6 +1980,8 @@ async function doSearch(q) {
     const li = e.target.closest('li[data-i]');
     if (!li) return;
     const p = places[+li.dataset.i];
+    searchedAddress = p.properties.full_address || [p.properties.name, p.properties.place_formatted].filter(Boolean).join(', ');
+    renderAddressOverlay();
     box.hidden = true;
     const precise = ['address', 'street', 'poi'].includes(p.properties.feature_type);
     if (!precise && p.properties.bbox) {
@@ -2526,6 +2545,7 @@ function save({ asCopy = false } = {}) {
 function loadSite(site, { keepView = false } = {}) {
   if (state.draft) cancelDraft();
   $('#items-filter').value = '';
+  searchedAddress = '';
   clearTimeout(draftTimer);
   state.site = {
     id: site.id, name: site.name, address: site.address || '', addressAuto: site.addressAuto !== false,
@@ -2551,6 +2571,7 @@ function loadSite(site, { keepView = false } = {}) {
 }
 /* ---- site address: looked up from the map on save, or typed in */
 function renderAddress() {
+  renderAddressOverlay();
   const btn = $('#site-addr');
   if (!btn) return;
   const { address, addressAuto } = state.site;
@@ -2912,6 +2933,10 @@ function bindChrome() {
   render3dToggle();
   $('#show-3d').onchange = (e) => set3d(e.target.checked);
   $('#btn-3d').onclick = () => set3d(!state.show3d);
+  $('#btn-address-overlay').onclick = () => {
+    showAddressOverlay = !showAddressOverlay;
+    renderAddressOverlay();
+  };
   $('#show-ballast').checked = state.showBallast;
   $('#show-ballast').onchange = (e) => { state.showBallast = e.target.checked; ls.set('litemap:ballast', state.showBallast); syncAllViews(); renderGhost(); schedule3d(); };
   $('#site-addr').addEventListener('click', editAddress);

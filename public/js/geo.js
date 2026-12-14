@@ -105,6 +105,20 @@ export function localFrame([lon0, lat0]) {
   };
 }
 
+/** Width and length implied by a handle on the actual footprint. */
+export function referenceHandleSize(reference, point) {
+  const [x, y] = localFrame(reference.center).toXY(point);
+  if (reference.shape === 'circle') {
+    const diameter = 2 * Math.hypot(x, y);
+    return { width: diameter, length: diameter };
+  }
+  const t = reference.rotation * D2R;
+  return {
+    width: 2 * Math.abs(x * Math.cos(t) - y * Math.sin(t)),
+    length: 2 * Math.abs(x * Math.sin(t) + y * Math.cos(t)),
+  };
+}
+
 /** Point `meters` away from `origin` along `bearingDeg` (local plane). */
 export function offset(origin, meters, bearingDeg) {
   const f = localFrame(origin), t = bearingDeg * D2R;

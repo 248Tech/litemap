@@ -135,9 +135,11 @@
       </div>
       <button type="button" id="imagery-badge" class="imagery-badge" hidden title="Click to open the imagery panel"></button>
       <div id="coords" class="coords"></div>
+      <div id="address-overlay" class="address-overlay" role="status" hidden></div>
       <div id="setup" class="setup" hidden></div>
       <aside class="items-drawer" aria-label="Site items">
         <div class="map-actions">
+          <button type="button" id="btn-address-overlay" class="btn" aria-controls="address-overlay" aria-pressed="false" hidden>Address</button>
           <button type="button" id="btn-3d" class="btn" aria-pressed="false" title="Stand tents and supported objects up in 3D" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm-8 4.5L12 12l8-4.5M12 12v9"/></svg>
             3D objects

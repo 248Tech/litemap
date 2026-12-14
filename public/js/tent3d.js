@@ -13,6 +13,7 @@
  */
 import { FT, resolveTent, roofFaces, legs, wallBays, outward, lightness, SIDES } from './tentspec.js';
 import { vehicleMesh } from './vehicle3d.js';
+import { localFrame } from './geo.js';
 
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 
@@ -232,6 +233,33 @@ function mul(a, b) {
     o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
   }
   return o;
+}
+
+/** Pick a drawn triangle at a normalized device coordinate, using the closest depth. */
+export function pickModelFace(faces, matrix, [x, y]) {
+  let hit = null, nearest = 1;
+  const project = ([a, b, c]) => {
+    const v = (i) => matrix[i] * a + matrix[i + 4] * b + matrix[i + 8] * c + matrix[i + 12];
+    const w = v(3);
+    return w > 0 ? [v(0) / w, v(1) / w, v(2) / w] : null;
+  };
+  for (const { id, pts } of faces) {
+    const [a, ...rest] = pts.map(project);
+    if (!a) continue;
+    for (let i = 1; i < rest.length; i++) {
+      const b = rest[i - 1], c = rest[i];
+      if (!b || !c) continue;
+      const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - a[0], vy = c[1] - a[1];
+      const det = ux * vy - uy * vx;
+      if (Math.abs(det) < 1e-14) continue;
+      const dx = x - a[0], dy = y - a[1];
+      const s = (dx * vy - dy * vx) / det, t = (ux * dy - uy * dx) / det;
+      if (s < 0 || t < 0 || s + t > 1) continue;
+      const z = a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2]);
+      if (z >= -1 && z < nearest) { nearest = z; hit = id; }
+    }
+  }
+  return hit;
 }
 
 /** Premultiplied, shaded RGBA for a face. */
@@ -505,25 +533,32 @@ const c_w = (c) => c.width, c_h = (c) => c.height;
 export function tentLayer(id = 'lm-tents3d') {
   const mesh = new MeshGL();
   let origin = null, map = null, gl = null, pending = [];
+  let faces = [], drawnMatrix = null;
 
   function build(tents) {
     pending = tents;
     origin = tents.length ? tents[0].center : null;
-    const faces = [];
+    faces = [];
+    drawnMatrix = null;
     if (origin) {
-      const lat0 = (origin[1] * Math.PI) / 180;
-      const mPerDegLat = 111320, mPerDegLon = 111320 * Math.cos(lat0);
+      const toMercator = (point) => globalThis.mapboxgl.MercatorCoordinate.fromLngLat(point, 0);
+      const base = toMercator(origin);
+      const scale = base.meterInMercatorCoordinateUnits();
       for (const t of tents) {
-        const ox = (t.center[0] - origin[0]) * mPerDegLon, oy = (t.center[1] - origin[1]) * mPerDegLat;
+        const frame = localFrame(t.center);
+        const heightScale = toMercator(t.center).meterInMercatorCoordinateUnits() / scale;
         const th = (t.rotation * Math.PI) / 180, cs = Math.cos(th), sn = Math.sin(th);
         const w = t.width, l = t.length;
         // local (x across, y front->back) -> east/north: front faces the rotation bearing
         const toWorld = ([x, y, z]) => {
           const e = x - w / 2, n = l / 2 - y;
-          return [ox + e * cs + n * sn, oy - e * sn + n * cs, z];
+          // Use the same local frame as the 2D footprint, then project the vertex.
+          const p = toMercator(frame.toLL([e * cs + n * sn, -e * sn + n * cs]));
+          const dx = p.x - base.x;
+          return [(dx - Math.round(dx)) / scale, (base.y - p.y) / scale, z * heightScale];
         };
         const own = t.model ? vehicleMesh(t.model, w, l, { color: t.paint }) : null;
-        for (const f of own || tentMesh(w, l, t.tent || undefined, { color: t.color, ballast: t.ballast }).faces) faces.push({ ...f, pts: f.pts.map(toWorld) });
+        for (const f of own || tentMesh(w, l, t.tent || undefined, { color: t.color, ballast: t.ballast }).faces) faces.push({ ...f, id: t.id, pts: f.pts.map(toWorld) });
       }
     }
     mesh.set(faces);
@@ -534,7 +569,8 @@ export function tentLayer(id = 'lm-tents3d') {
     id, type: 'custom', renderingMode: '3d', slot: 'top', // slot: above Mapbox Standard's 3D city
     setTents(tents) { build(tents); },
     onAdd(m, context) { map = m; gl = context; mesh.init(gl); build(pending); },
-    onRemove() { map = null; gl = null; mesh.prog = null; mesh.vao = null; },
+    onRemove() { map = null; gl = null; drawnMatrix = null; mesh.prog = null; mesh.vao = null; },
+    pick(x, y) { return drawnMatrix && pickModelFace(faces, drawnMatrix, [x, y]); },
     render(context, matrix) {
       if (!origin || !map) return;
       const mc = globalThis.mapboxgl.MercatorCoordinate.fromLngLat(origin, 0);
@@ -547,7 +583,8 @@ export function tentLayer(id = 'lm-tents3d') {
         const cam = map.getFreeCameraOptions().position;
         if (cam) eye = [(cam.x - mc.x) / s, -(cam.y - mc.y) / s, cam.z / s];
       } catch { /* older Mapbox: fixed order is still depth-correct for opaque faces */ }
-      mesh.draw(context, mul(matrix, model), eye);
+      drawnMatrix = mul(matrix, model);
+      mesh.draw(context, drawnMatrix, eye);
     },
   };
 }
