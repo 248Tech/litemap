@@ -1,6 +1,6 @@
 /* Validation + normalization of sites and features. Metrics are always recomputed server-side. */
 import { measureGeometry, footprintRing, centroid, closeRing, normDeg, openRing } from '../public/js/geo.js';
-import { REFERENCE_BY_ID, snapGridDimensions } from '../public/js/references.js';
+import { REFERENCE_BY_ID, snapGridDimensions, isStage, STAGE_STAIR_OPTIONS } from '../public/js/references.js';
 import { ROOFS, WALLS, SIDES, LIMITS, BLOCKS_PER_LEG, isTent, cleanTent } from '../public/js/tentspec.js';
 import { newId } from './store.js';
 
@@ -150,6 +150,11 @@ export function normalizeFeature(input, index = 0) {
     if (center == null) bad('reference objects need reference.center or a Point geometry');
     center = lonLat(center, 'reference.center');
     props.reference = { templateId: tpl?.id ?? null, shape, width, length, rotation, clearance, center };
+    if (r.stageStairs != null) {
+      if (r.objectId || !isStage(tpl?.id)) bad('reference.stageStairs is only allowed on stage templates');
+      if (!STAGE_STAIR_OPTIONS.includes(r.stageStairs)) bad('reference.stageStairs must be left, right, or both');
+      props.reference.stageStairs = r.stageStairs;
+    }
     if (r.objectId != null) {
       if (typeof r.objectId !== 'string' || !/^[\w-]{6,32}$/.test(r.objectId)) bad('reference.objectId must be an uploaded object id');
       if (shape !== 'rect') bad('uploaded objects must use shape rect');

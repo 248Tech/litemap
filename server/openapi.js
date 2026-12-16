@@ -376,6 +376,7 @@ function buildSpec(serverUrl) {
             ...footprintParams,
             center: ref('LonLat'),
             rotation: { type: 'number', default: 0, description: 'Bearing of the length axis, degrees clockwise from north.' },
+            stageStairs: { type: 'string', enum: ['left', 'right', 'both'], default: 'right', description: 'Rear stair placement, for stage templates only.' },
             objectId: { type: 'string', description: 'Uploaded object (see /objects) drawn as an image on the footprint. The image top edge faces `rotation`; width is left–right, length is top–bottom. Requires shape `rect`.' },
             opacity: { type: 'number', minimum: 0.05, maximum: 1, default: 1, description: 'Image opacity (uploaded objects only).' },
             lockAspect: { type: 'boolean', default: true, description: 'UI hint: corner drags keep the image proportions (uploaded objects only).' },
@@ -528,7 +529,7 @@ function buildSpec(serverUrl) {
         },
         FootprintRequest: {
           type: 'object', required: ['center'],
-          properties: { ...footprintParams, center: ref('LonLat'), rotation: { type: 'number', default: 0 }, name: { type: 'string' } },
+          properties: { ...footprintParams, center: ref('LonLat'), rotation: { type: 'number', default: 0 }, name: { type: 'string' }, stageStairs: { type: 'string', enum: ['left', 'right', 'both'], default: 'right' } },
         },
         AreaSource: {
           type: 'object',

@@ -7,7 +7,7 @@
 import { FT, outward, lightness } from './tentspec.js';
 import {
   CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
-  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpan,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpans,
 } from './references.js';
 
 /** Hex colour scaled per channel by f (clamped), so f > 1 lightens without overflowing into the next channel. */
@@ -283,16 +283,17 @@ function stageSkirt(out, w, l, height) {
   }
 }
 
-function stage(w, l, { color, lip = 0.02, height = 1.22 }) {
+function stage(w, l, { color, stageStairs, lip = 0.02, height = 1.22 }) {
   const o = [];
   const base = height - 0.07;
   stageSkirt(o, w, l, base);
   box(o, -lip, -lip, base, w + lip, l + lip, height, color || '#7b5ea7');
-  const [left, right] = stageStairSpan(w);
-  for (let i = 0; i < STAGE_TREADS; i++) {
-    const y = l + i * STAGE_TREAD_DEPTH;
-    const rise = height * (STAGE_TREADS - i) / (STAGE_TREADS + 1);
-    box(o, left, y, 0, right, l + (i + 1) * STAGE_TREAD_DEPTH, rise, '#4e5056');
+  for (const [left, right] of stageStairSpans(w, stageStairs)) {
+    for (let i = 0; i < STAGE_TREADS; i++) {
+      const y = l + i * STAGE_TREAD_DEPTH;
+      const rise = height * (STAGE_TREADS - i) / (STAGE_TREADS + 1);
+      box(o, left, y, 0, right, l + (i + 1) * STAGE_TREAD_DEPTH, rise, '#4e5056');
+    }
   }
   return o;
 }
@@ -310,7 +311,7 @@ const MODELS = {
   'portable-toilet': toilet, 'banquet-table-8': banquet, 'round-table-60': roundTable, person,
   [CHAIR_GROUP]: chairGroup,
   [FIXED_STAGE]: stage, 'dance-floor-20x20': danceFloor,
-  [MODULAR_STAGING]: (w, l, { color }) => stage(w, l, { color, lip: 0, height: 4 * FT }),
+  [MODULAR_STAGING]: (w, l, opts) => stage(w, l, { ...opts, lip: 0, height: 4 * FT }),
 };
 
 /** Very large seating layouts retain their plan skin to bound mesh and picking costs. */

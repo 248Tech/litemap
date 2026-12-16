@@ -18,15 +18,21 @@ export const CHAIR_SEAT = { width: 0.46, length: 0.48 };
 export const BLACK_SUBFLOOR = 'black-subfloor-4x4';
 export const MODULAR_STAGING = 'modular-staging';
 export const FIXED_STAGE = 'stage-16x24';
+export const STAGE_STAIR_OPTIONS = ['left', 'right', 'both'];
 export const STAGE_TREADS = 6;
 export const STAGE_TREAD_DEPTH = 0.28;
 export const STAGE_SKIRT_COLOR = '#202126';
 
-/** Rear-right stairs in the same local frame as the deck. */
-export function stageStairSpan(width) {
-  const stairWidth = Math.min(width, 0.9144);
-  const right = Math.max(stairWidth, width - 0.15);
-  return [right - stairWidth, right];
+export const isStage = (id) => id === FIXED_STAGE || id === MODULAR_STAGING;
+
+/** Stair widths and positions along the rear edge, in deck coordinates. */
+export function stageStairSpans(width, side = 'right') {
+  const both = side === 'both';
+  const stairWidth = Math.min(0.9144, both ? width * 0.45 : width);
+  const inset = both ? Math.min(0.15, (width - 2 * stairWidth) / 4) : Math.min(0.15, width - stairWidth);
+  const left = [inset, inset + stairWidth];
+  const right = [width - inset - stairWidth, width - inset];
+  return both ? [left, right] : [side === 'left' ? left : right];
 }
 
 const CHAIR_SPACING = { across: 0.6096, along: 0.9144, item: 'chair', acrossLabel: 'Chairs per row' }; // 2 ft by 3 ft

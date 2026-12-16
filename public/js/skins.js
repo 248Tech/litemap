@@ -9,7 +9,7 @@
 import { has3d } from './vehicle3d.js';
 import {
   BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
-  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpan,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, isStage, stageStairSpans,
 } from './references.js';
 import { FT, resolveTent, roofFaces, wallBays, legs, ballastLayout, outward, lightness, SIDES } from './tentspec.js';
 
@@ -200,9 +200,9 @@ function tentBallast(g, w, l, t) {
 }
 
 /** Padding around a stage skin so its stairs can extend beyond the deck. */
-export const stageSkinPad = (id) => id === FIXED_STAGE || id === MODULAR_STAGING ? STAGE_TREADS * STAGE_TREAD_DEPTH + 0.03 : 0;
+export const stageSkinPad = (id) => isStage(id) ? STAGE_TREADS * STAGE_TREAD_DEPTH + 0.03 : 0;
 
-function stage(g, w, l, { color }) {
+function stage(g, w, l, { color, stageStairs }) {
   const deck = color || '#2f3034';
   g.fillStyle = deck; g.fillRect(0, 0, w, l);
   noise(g, 10, 3);
@@ -212,15 +212,16 @@ function stage(g, w, l, { color }) {
   if (g.canvas.height * along / l >= 3) for (let y = along; y < l - 0.01; y += along) line(g, 0, y, w, y);
   g.fillStyle = shade(deck, 1.5); g.fillRect(0, 0, w, 0.08); // lit front edge
   g.strokeStyle = STAGE_SKIRT_COLOR; g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
-  const [left, right] = stageStairSpan(w);
   const run = STAGE_TREADS * STAGE_TREAD_DEPTH;
   g.fillStyle = '#4e5056';
-  g.fillRect(left, l, right - left, run);
   g.lineWidth = 0.025;
-  g.strokeRect(left, l, right - left, run);
-  for (let i = 1; i < STAGE_TREADS; i++) {
-    const y = l + i * STAGE_TREAD_DEPTH;
-    line(g, left, y, right, y);
+  for (const [left, right] of stageStairSpans(w, stageStairs)) {
+    g.fillRect(left, l, right - left, run);
+    g.strokeRect(left, l, right - left, run);
+    for (let i = 1; i < STAGE_TREADS; i++) {
+      const y = l + i * STAGE_TREAD_DEPTH;
+      line(g, left, y, right, y);
+    }
   }
 }
 
@@ -704,7 +705,7 @@ function render(templateId, width, length, color, maxPx, maxPpm, pad = 0, opts =
     return c;
   }
   if (pad > 0 && draw === tent) tentBallast(g, width, length, opts.tent);
-  draw(g, width, length, { color, tent: opts.tent, floor: opts.floor });
+  draw(g, width, length, { ...opts, color });
   return c;
 }
 
@@ -717,7 +718,7 @@ const CACHE_MAX = 64;
  */
 export function skinUrl(templateId, width, length, color, pad = 0, opts = {}) {
   if (!drawerFor(templateId)) return null;
-  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}`;
+  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}|${opts.stageStairs || ''}`;
   let url = cache.get(key);
   if (url) { cache.delete(key); cache.set(key, url); return url; }
   const c = render(templateId, width, length, color, MAX_PX, MAX_PPM, pad, opts);

@@ -113,3 +113,21 @@ test('both stages have black skirting and six stair treads beyond the deck', () 
     assert.ok(faces.some(({ color, pts }) => color === '#202126' && pts.some(([, , z]) => z === 0)));
   }
 });
+
+test('stage stair placement survives saving and drives the 3D layout', async () => {
+  const geometry = { type: 'Point', coordinates: [-83, 42.5] };
+  const layouts = ['left', 'right', 'both'];
+  const site = await call('POST', '/api/v1/sites', { name: 'Stair layouts', features: layouts.map((stageStairs) => ({
+    type: 'Feature', geometry, properties: { reference: { templateId: 'modular-staging', stageStairs } },
+  })) });
+  assert.equal(site.status, 201);
+  const saved = await call('GET', `/api/v1/sites/${site.body.id}`);
+  const references = saved.body.features.features.map((f) => f.properties.reference);
+  assert.deepEqual(references.map((r) => r.stageStairs), layouts);
+  const sides = references.map(({ templateId, width, length, stageStairs }) => {
+    const points = vehicleMesh(templateId, width, length, { stageStairs })
+      .flatMap(({ pts }) => pts).filter(([, y]) => y > length + 0.02);
+    return [points.some(([x]) => x < width / 2), points.some(([x]) => x > width / 2)];
+  });
+  assert.deepEqual(sides, [[true, false], [false, true], [true, true]]);
+});
