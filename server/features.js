@@ -19,6 +19,7 @@ export function validateTent(t) {
   if (!isObj(t)) bad('reference.tent must be an object');
   if (t.roof != null && !ROOFS.includes(t.roof)) bad(`reference.tent.roof must be one of ${ROOFS.join(', ')}`);
   if (t.blocksPerLeg != null && !BLOCKS_PER_LEG.includes(t.blocksPerLeg)) bad('reference.tent.blocksPerLeg must be 1 or 2');
+  if (t.ballastPlates != null && typeof t.ballastPlates !== 'boolean') bad('reference.tent.ballastPlates must be a boolean');
   for (const k of ['bay', 'eave', 'peak']) {
     if (t[k] == null) continue;
     const [min, max] = LIMITS[k];

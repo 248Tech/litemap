@@ -138,7 +138,7 @@ export function tentMesh(w, l, t, { color = '#f6f6f3', ballast = true } = {}) {
   /* frame: legs, eave rails, rafters, purlins, gable posts, base plates, bracing */
   const sec = sectionFor(w), P = SECTIONS.purlin, pipe = sec === SECTIONS.pipe;
   const rail = pipe ? sec : P;
-  const base = ballast ? 0.04 : 0;          // legs stand on the ballast plate
+  const base = ballast && spec.ballastPlates ? 0.04 : 0; // height of the ballast plate under the legs
   const plate = pipe ? 0 : 0.012;           // 12" x 12" steel base plate under structure legs
   // eave rails along all four sides at the top of the legs
   box(out, 0, 0, e - rail.d, w, rail.t, e, FRAME, { bottom: true });
@@ -168,9 +168,9 @@ export function tentMesh(w, l, t, { color = '#f6f6f3', ballast = true } = {}) {
         const [ax, ay] = at(o0, a0), [bx, by] = at(o1, a1);
         box(out, Math.min(ax, bx), Math.min(ay, by), z0, Math.max(ax, bx), Math.max(ay, by), z1, c);
       };
-      rect(-0.6 * FT, 3.6 * FT, -plateLen / 2, plateLen / 2, 0, 0.04, PLATE);
+      if (base) rect(-0.6 * FT, 3.6 * FT, -plateLen / 2, plateLen / 2, 0, base, PLATE);
       for (const [a0, a1] of blocks) {
-        rect(0.85 * FT, 3.35 * FT, a0, a1, 0.04, 0.04 + 2.5 * FT, BLOCK);
+        rect(0.85 * FT, 3.35 * FT, a0, a1, base, base + 2.5 * FT, BLOCK);
       }
     }
     // rafter from the top of this leg up the roof to the ridge (gable-end posts carry the end rafters instead)

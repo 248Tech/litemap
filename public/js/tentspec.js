@@ -36,7 +36,11 @@ export function resolveTent(w, l, t = {}) {
   const peak = Math.max(t.peak > 0 ? t.peak : auto, eave + 0.3);
   const walls = {};
   for (const s of SIDES) walls[s] = WALLS.includes(t.walls?.[s]) ? t.walls[s] : 'none';
-  return { roof, bay, eave, peak, walls, blocksPerLeg: t.blocksPerLeg === 1 ? 1 : 2, auto: { roof: autoRoof(w, l), peak: auto } };
+  return {
+    roof, bay, eave, peak, walls,
+    blocksPerLeg: t.blocksPerLeg === 1 ? 1 : 2, ballastPlates: t.ballastPlates !== false,
+    auto: { roof: autoRoof(w, l), peak: auto },
+  };
 }
 
 /** Keep only the fields a user set (what gets stored on the feature). */
@@ -45,6 +49,7 @@ export function cleanTent(t) {
   const out = {};
   if (ROOFS.includes(t.roof) && t.roof !== 'auto') out.roof = t.roof;
   if (BLOCKS_PER_LEG.includes(t.blocksPerLeg)) out.blocksPerLeg = t.blocksPerLeg;
+  if (typeof t.ballastPlates === 'boolean') out.ballastPlates = t.ballastPlates;
   for (const k of ['bay', 'eave', 'peak']) {
     const v = Number(t[k]);
     if (t[k] != null && Number.isFinite(v) && v > 0) out[k] = Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], v));

@@ -1347,11 +1347,16 @@ function tentSummary(r) {
   return `${spec.roof[0].toUpperCase()}${spec.roof.slice(1)} roof · ${fmtL(spec.peak)} peak · ${fmtL(spec.eave)} legs · ${wallTxt}`;
 }
 function tentCard(r) {
-  const count = resolveTent(r.width, r.length, r.tent).blocksPerLeg;
+  const { blocksPerLeg, ballastPlates } = resolveTent(r.width, r.length, r.tent);
   return `<div class="field"><label for="i-blocks-per-leg">Ballast</label>
     <select id="i-blocks-per-leg" ${READONLY ? 'disabled' : ''}>
-      <option value="1" ${count === 1 ? 'selected' : ''}>1 block per leg</option>
-      <option value="2" ${count === 2 ? 'selected' : ''}>2 blocks per leg</option>
+      <option value="1" ${blocksPerLeg === 1 ? 'selected' : ''}>1 block per leg</option>
+      <option value="2" ${blocksPerLeg === 2 ? 'selected' : ''}>2 blocks per leg</option>
+    </select></div>
+    <div class="field"><label for="i-ballast-plates">Block plates</label>
+    <select id="i-ballast-plates" ${READONLY ? 'disabled' : ''}>
+      <option value="true" ${ballastPlates ? 'selected' : ''}>With block plates</option>
+      <option value="false" ${ballastPlates ? '' : 'selected'}>No block plates</option>
     </select></div>
     <div class="field"><label>Tent</label><div class="tent-card"><span class="muted small">${esc(tentSummary(r))}</span>
     ${READONLY ? '' : '<button type="button" class="btn sm" data-act="tent-builder">Open tent builder…</button>'}</div></div>`;
@@ -1830,6 +1835,8 @@ function bindInspector() {
       }, { rerender: true });
     } else if (t.id === 'i-blocks-per-leg') {
       edit((f, p, r) => { (r.tent ||= {}).blocksPerLeg = Number(t.value); });
+    } else if (t.id === 'i-ballast-plates') {
+      edit((f, p, r) => { (r.tent ||= {}).ballastPlates = t.value === 'true'; });
     } else if (t.id === 'i-cols' || t.id === 'i-rows') {
       edit((f, p, r) => {
         const grid = gridOf(r);

@@ -68,3 +68,15 @@ test('each chair occupies its own full-height seat position as a group expands',
   near(Math.min(...xs), 0.0748);
   near(Math.max(...xs), 2.5132);
 });
+
+test('removing ballast plates keeps the blocks and sets them at ground level', () => {
+  const size = 20 * FT;
+  const faces = (spec) => tentMesh(size, size, spec).faces;
+  const plated = faces({ blocksPerLeg: 1 });
+  const bare = faces({ blocksPerLeg: 1, ballastPlates: false });
+  const blocks = (mesh) => mesh.filter((f) => f.color === '#aaa69c');
+  assert.ok(plated.some((f) => f.color === '#bcc5cb'));
+  assert.ok(!bare.some((f) => f.color === '#bcc5cb'));
+  assert.equal(blocks(bare).length, blocks(plated).length);
+  assert.equal(Math.min(...blocks(bare).flatMap((f) => f.pts.map(([, , z]) => z))), 0);
+});

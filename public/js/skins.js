@@ -133,7 +133,7 @@ function tent(g, w, l, { color, tent: t, floor }) {
 }
 
 /* ------------------------------------------------------------- ballast
- * Each tent leg sits on one steel ballast plate with one or two concrete blocks.
+ * One or two concrete blocks sit beside each tent leg, with optional steel plates.
  * Plates lie outside the wall (the leg
  * baseplate is bolted to the plate's inner end), so the skin is drawn on a
  * canvas padded by BALLAST_PAD on every side. Sizes are real: 2.5 ft blocks on
@@ -145,10 +145,8 @@ const BALLAST_PAD = 3.8 * FT;
 /** Padding (m) added around a skin when ballast is shown, 0 for objects without legs. */
 export const ballastPad = (templateId) => (templateId?.startsWith('tent-') ? BALLAST_PAD : 0);
 
-function ballastUnit(g, step, blocksPerLeg) {
+function drawBallastPlate(g, plateLen) {
   const inner = 0.6 * FT, outer = 3.6 * FT;
-  const { plateLen, blocks } = ballastLayout(step, blocksPerLeg);
-  const blockW = 2.5 * FT, blockX = 0.85 * FT;
   const hl = plateLen / 2, curb = 0.05 * FT * 1.6;
   // local frame: +x runs outward from the wall line, y runs along it
   g.fillStyle = 'rgba(0,0,0,.28)';
@@ -164,6 +162,19 @@ function ballastUnit(g, step, blocksPerLeg) {
   g.fillRect(-inner, -hl, inner + outer, curb * 0.7); g.fillRect(-inner, hl - curb * 0.7, inner + outer, curb * 0.7);
   g.strokeStyle = '#6d777e'; g.lineWidth = 0.012;
   g.strokeRect(-inner, -hl, inner + outer, plateLen);
+  // welded D-rings at both ends of the plate
+  g.strokeStyle = '#d3d9dd'; g.lineWidth = 0.028; g.lineCap = 'round';
+  for (const e of [-1, 1]) for (const rx of [0.6, 2.6]) {
+    g.beginPath(); g.arc(rx * FT, e * hl, 0.14 * FT, e > 0 ? 0 : Math.PI, e > 0 ? Math.PI : Math.PI * 2);
+    g.stroke();
+  }
+  g.lineCap = 'butt';
+}
+
+function ballastUnit(g, step, spec) {
+  const { plateLen, blocks } = ballastLayout(step, spec.blocksPerLeg);
+  const blockW = 2.5 * FT, blockX = 0.85 * FT;
+  if (spec.ballastPlates) drawBallastPlate(g, plateLen);
   for (const [by, end] of blocks) {
     const blockL = end - by;
     g.fillStyle = vGrad(g, by, by + blockL, [[0, '#bab6ac'], [1, '#9d998f']]);
@@ -175,20 +186,13 @@ function ballastUnit(g, step, blocksPerLeg) {
     g.fillStyle = '#34363a';
     circle(g, blockX + blockW / 2, by + blockL / 2, 0.22 * FT); g.fill();
   }
-  // welded D-rings at both ends of the plate
-  g.strokeStyle = '#d3d9dd'; g.lineWidth = 0.028; g.lineCap = 'round';
-  for (const e of [-1, 1]) for (const rx of [0.6, 2.6]) {
-    g.beginPath(); g.arc(rx * FT, e * hl, 0.14 * FT, e > 0 ? 0 : Math.PI, e > 0 ? Math.PI : Math.PI * 2);
-    g.stroke();
-  }
-  g.lineCap = 'butt';
 }
 
 /** Ballast at every leg of a tent footprint (0..w by 0..l), at the legs the tent spec puts down. */
 function tentBallast(g, w, l, t) {
   const spec = resolveTent(w, l, t);
   for (const p of legs(w, l, spec)) {
-    g.save(); g.translate(p.x, p.y); g.rotate(Math.atan2(p.ny, p.nx)); ballastUnit(g, p.step, spec.blocksPerLeg); g.restore();
+    g.save(); g.translate(p.x, p.y); g.rotate(Math.atan2(p.ny, p.nx)); ballastUnit(g, p.step, spec); g.restore();
   }
 }
 
