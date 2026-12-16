@@ -14,6 +14,7 @@ const S = 'Site furniture';
 const P = 'Sports & venues';
 const C = 'Custom';
 export const CHAIR_GROUP = 'chair-group';
+export const CHAIR_SEAT = { width: 0.46, length: 0.48 };
 export const BLACK_SUBFLOOR = 'black-subfloor-4x4';
 
 const CHAIR_SPACING = { across: 0.6096, along: 0.9144 }; // 2 ft per chair, 3 ft per row

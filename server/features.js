@@ -1,7 +1,7 @@
 /* Validation + normalization of sites and features. Metrics are always recomputed server-side. */
 import { measureGeometry, footprintRing, centroid, closeRing, normDeg, openRing } from '../public/js/geo.js';
 import { REFERENCE_BY_ID, snapGridDimensions } from '../public/js/references.js';
-import { ROOFS, WALLS, SIDES, LIMITS, isTent, cleanTent } from '../public/js/tentspec.js';
+import { ROOFS, WALLS, SIDES, LIMITS, BLOCKS_PER_LEG, isTent, cleanTent } from '../public/js/tentspec.js';
 import { newId } from './store.js';
 
 export class HttpError extends Error {
@@ -18,6 +18,7 @@ const bad = (msg, details) => { throw new HttpError(400, 'invalid_request', msg,
 export function validateTent(t) {
   if (!isObj(t)) bad('reference.tent must be an object');
   if (t.roof != null && !ROOFS.includes(t.roof)) bad(`reference.tent.roof must be one of ${ROOFS.join(', ')}`);
+  if (t.blocksPerLeg != null && !BLOCKS_PER_LEG.includes(t.blocksPerLeg)) bad('reference.tent.blocksPerLeg must be 1 or 2');
   for (const k of ['bay', 'eave', 'peak']) {
     if (t[k] == null) continue;
     const [min, max] = LIMITS[k];

@@ -352,7 +352,7 @@ function renderEditedFeature(f) {
 const tents3d = tentLayer();
 function canShow3d(f) {
   const { reference: r, hidden, kind } = f.properties;
-  return kind === 'reference' && !hidden && r && !r.objectId && (isTent(r.templateId) || has3d(r.templateId));
+  return kind === 'reference' && !hidden && r && !r.objectId && (isTent(r.templateId) || has3d(r.templateId, r.width, r.length));
 }
 function render3dToggle() {
   const button = $('#btn-3d');
@@ -385,7 +385,7 @@ function sync3d() {
     .filter(canShow3d)
     .map((f) => {
       const r = f.properties.reference;
-      if (has3d(r.templateId)) return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
+      if (!isTent(r.templateId)) return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color) };
       return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, tent: r.tent, color: skinTint(r, f.properties.color) || '#f6f6f3', ballast: state.showBallast };
     }));
 }
@@ -483,7 +483,8 @@ const skinCorners = (r, center = r.center, rotation = r.rotation) => imageCorner
 })));
 function skinSpec(r, color, center = r.center, rotation = r.rotation, opacity = 1) {
   // in 3D the tent roof / vehicle body is drawn by the 3D layer; the sprite keeps only the floor / shadow
-  const opts = isTent(r.templateId) ? { tent: r.tent, floor: state.show3d } : has3d(r.templateId) ? { floor: state.show3d } : {};
+  const opts = isTent(r.templateId) ? { tent: r.tent, floor: state.show3d }
+    : { floor: state.show3d && has3d(r.templateId, r.width, r.length) };
   const url = skinUrl(r.templateId, r.width, r.shape === 'circle' ? r.width : r.length, skinTint(r, color), skinPad(r), opts);
   return url ? { url, coordinates: skinCorners(r, center, rotation), opacity, underlay: isSubfloor(r) } : null;
 }
@@ -1346,7 +1347,13 @@ function tentSummary(r) {
   return `${spec.roof[0].toUpperCase()}${spec.roof.slice(1)} roof · ${fmtL(spec.peak)} peak · ${fmtL(spec.eave)} legs · ${wallTxt}`;
 }
 function tentCard(r) {
-  return `<div class="field"><label>Tent</label><div class="tent-card"><span class="muted small">${esc(tentSummary(r))}</span>
+  const count = resolveTent(r.width, r.length, r.tent).blocksPerLeg;
+  return `<div class="field"><label for="i-blocks-per-leg">Ballast</label>
+    <select id="i-blocks-per-leg" ${READONLY ? 'disabled' : ''}>
+      <option value="1" ${count === 1 ? 'selected' : ''}>1 block per leg</option>
+      <option value="2" ${count === 2 ? 'selected' : ''}>2 blocks per leg</option>
+    </select></div>
+    <div class="field"><label>Tent</label><div class="tent-card"><span class="muted small">${esc(tentSummary(r))}</span>
     ${READONLY ? '' : '<button type="button" class="btn sm" data-act="tent-builder">Open tent builder…</button>'}</div></div>`;
 }
 // built-in sizes only: a company catalog entry carries its own roof and walls, so a built tent never silently becomes one
@@ -1821,6 +1828,8 @@ function bindInspector() {
         if (!isTent(tpl.id)) delete r.tent;
         if (wasDefaultName) p.name = tpl.name;
       }, { rerender: true });
+    } else if (t.id === 'i-blocks-per-leg') {
+      edit((f, p, r) => { (r.tent ||= {}).blocksPerLeg = Number(t.value); });
     } else if (t.id === 'i-cols' || t.id === 'i-rows') {
       edit((f, p, r) => {
         const grid = gridOf(r);

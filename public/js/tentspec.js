@@ -10,6 +10,7 @@ export const FT = 0.3048;
 export const ROOFS = ['auto', 'pyramid', 'hip', 'gable'];
 export const WALLS = ['none', 'solid', 'window', 'clear'];
 export const SIDES = ['front', 'back', 'left', 'right'];
+export const BLOCKS_PER_LEG = [1, 2];
 export const LIMITS = { bay: [1, 12], eave: [1.5, 8], peak: [2, 25] };
 
 export const isTent = (templateId) => typeof templateId === 'string' && templateId.startsWith('tent-');
@@ -35,7 +36,7 @@ export function resolveTent(w, l, t = {}) {
   const peak = Math.max(t.peak > 0 ? t.peak : auto, eave + 0.3);
   const walls = {};
   for (const s of SIDES) walls[s] = WALLS.includes(t.walls?.[s]) ? t.walls[s] : 'none';
-  return { roof, bay, eave, peak, walls, auto: { roof: autoRoof(w, l), peak: auto } };
+  return { roof, bay, eave, peak, walls, blocksPerLeg: t.blocksPerLeg === 1 ? 1 : 2, auto: { roof: autoRoof(w, l), peak: auto } };
 }
 
 /** Keep only the fields a user set (what gets stored on the feature). */
@@ -43,6 +44,7 @@ export function cleanTent(t) {
   if (!t || typeof t !== 'object') return null;
   const out = {};
   if (ROOFS.includes(t.roof) && t.roof !== 'auto') out.roof = t.roof;
+  if (BLOCKS_PER_LEG.includes(t.blocksPerLeg)) out.blocksPerLeg = t.blocksPerLeg;
   for (const k of ['bay', 'eave', 'peak']) {
     const v = Number(t[k]);
     if (t[k] != null && Number.isFinite(v) && v > 0) out[k] = Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], v));
@@ -73,6 +75,17 @@ export function legs(w, l, spec) {
     out.push({ x: sw * i, y: l, nx: 0, ny: 1, step: sw, side: 'back' });
   }
   return out;
+}
+
+/** Plate length and block extents along the wall, centred on the leg. */
+export function ballastLayout(step, blocksPerLeg) {
+  const plateLen = Math.max(0.8 * FT, Math.min(5.6 * FT, step - 0.4 * FT));
+  if (blocksPerLeg === 1) {
+    const half = Math.min(2.5 * FT, plateLen - 0.5 * FT) / 2;
+    return { plateLen, blocks: [[-half, half]] };
+  }
+  const near = 0.05 * FT, far = plateLen / 2 - 0.25 * FT;
+  return { plateLen, blocks: [[-far, -near], [near, far]] };
 }
 
 /** Bay divisions along each wall (metres from that wall's start), for wall panels and windows. */
@@ -162,6 +175,6 @@ export function quantities(w, l, spec) {
       : (() => { const a = Math.min(w, l), b = Math.max(w, l); return (a * top * (b - a)) / 2 + (a * a * top) / 3; })();
   return {
     footprint: w * l, roof, wallLength: wallLen, wallArea: wallLen * spec.eave,
-    legs: legList.length, blocks: legList.length * 2, volume: w * l * spec.eave + roofVol,
+    legs: legList.length, blocks: legList.length * spec.blocksPerLeg, volume: w * l * spec.eave + roofVol,
   };
 }

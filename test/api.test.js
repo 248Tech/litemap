@@ -222,9 +222,12 @@ test('tent builder settings are validated and stored only on tents', async () =>
   const site = await call('POST', '/api/v1/sites', { name: 'Tents', features: [tent('tent-40x60', { roof: 'auto', peak: 6, walls: { left: 'window', back: 'none' } })] });
   assert.equal(site.status, 201);
   assert.deepEqual(site.body.features.features[0].properties.reference.tent, { peak: 6, walls: { left: 'window' } }, 'defaults are not stored');
-  const custom = await call('POST', `/api/v1/sites/${site.body.id}/features`, tent('tent-custom', { roof: 'hip', eave: 3, peak: 5.5, bay: 4 }, { width: 9, length: 14 }));
+  const custom = await call('POST', `/api/v1/sites/${site.body.id}/features`, tent('tent-custom', { roof: 'hip', eave: 3, peak: 5.5, bay: 4, blocksPerLeg: 1 }, { width: 9, length: 14 }));
   assert.equal(custom.status, 201);
   assert.equal(custom.body.properties.reference.width, 9);
+  const saved = await call('GET', `/api/v1/sites/${site.body.id}/features/${custom.body.id}`);
+  assert.equal(saved.body.properties.reference.tent.blocksPerLeg, 1);
+  assert.equal((await call('POST', `/api/v1/sites/${site.body.id}/features`, tent('tent-custom', { blocksPerLeg: 3 }))).status, 400);
   const plain = await call('POST', `/api/v1/sites/${site.body.id}/features`, tent('tent-20x20', {}));
   assert.equal('tent' in plain.body.properties.reference, false);
   for (const [tpl, t] of [['car', { roof: 'gable' }], ['tent-20x20', { roof: 'dome' }], ['tent-20x20', { eave: 30 }], ['tent-20x20', { eave: 4, peak: 3 }], ['tent-20x20', { walls: { top: 'solid' } }], ['tent-20x20', { walls: { front: 'mesh' } }]]) {

@@ -7,8 +7,8 @@
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
 import { has3d } from './vehicle3d.js';
-import { BLACK_SUBFLOOR, CHAIR_GROUP, REFERENCE_BY_ID, gridCount } from './references.js';
-import { FT, resolveTent, roofFaces, wallBays, legs, outward, lightness, SIDES } from './tentspec.js';
+import { BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, REFERENCE_BY_ID, gridCount } from './references.js';
+import { FT, resolveTent, roofFaces, wallBays, legs, ballastLayout, outward, lightness, SIDES } from './tentspec.js';
 
 const MAX_PX = 1024;
 const MAX_PPM = 128;
@@ -133,8 +133,8 @@ function tent(g, w, l, { color, tent: t, floor }) {
 }
 
 /* ------------------------------------------------------------- ballast
- * Each tent leg sits on one steel ballast plate carrying two concrete blocks
- * side by side along the wall line. Plates lie outside the wall (the leg
+ * Each tent leg sits on one steel ballast plate with one or two concrete blocks.
+ * Plates lie outside the wall (the leg
  * baseplate is bolted to the plate's inner end), so the skin is drawn on a
  * canvas padded by BALLAST_PAD on every side. Sizes are real: 2.5 ft blocks on
  * a plate 0.6 ft inside and 3.6 ft outside the wall line, galvanized with
@@ -145,10 +145,9 @@ const BALLAST_PAD = 3.8 * FT;
 /** Padding (m) added around a skin when ballast is shown, 0 for objects without legs. */
 export const ballastPad = (templateId) => (templateId?.startsWith('tent-') ? BALLAST_PAD : 0);
 
-function ballastUnit(g, step) {
-  const inner = 0.6 * FT, outer = 3.6 * FT, margin = 0.25 * FT, gap = 0.1 * FT;
-  const plateLen = Math.min(5.6 * FT, step - 0.4 * FT);
-  const blockL = (plateLen - 2 * margin - gap) / 2;
+function ballastUnit(g, step, blocksPerLeg) {
+  const inner = 0.6 * FT, outer = 3.6 * FT;
+  const { plateLen, blocks } = ballastLayout(step, blocksPerLeg);
   const blockW = 2.5 * FT, blockX = 0.85 * FT;
   const hl = plateLen / 2, curb = 0.05 * FT * 1.6;
   // local frame: +x runs outward from the wall line, y runs along it
@@ -165,9 +164,8 @@ function ballastUnit(g, step) {
   g.fillRect(-inner, -hl, inner + outer, curb * 0.7); g.fillRect(-inner, hl - curb * 0.7, inner + outer, curb * 0.7);
   g.strokeStyle = '#6d777e'; g.lineWidth = 0.012;
   g.strokeRect(-inner, -hl, inner + outer, plateLen);
-  // two concrete blocks side by side
-  for (const k of [-1, 1]) {
-    const by = k * (blockL / 2 + gap / 2) - blockL / 2;
+  for (const [by, end] of blocks) {
+    const blockL = end - by;
     g.fillStyle = vGrad(g, by, by + blockL, [[0, '#bab6ac'], [1, '#9d998f']]);
     g.fillRect(blockX, by, blockW, blockL);
     g.strokeStyle = '#6f6c66'; g.lineWidth = 0.014;
@@ -188,8 +186,9 @@ function ballastUnit(g, step) {
 
 /** Ballast at every leg of a tent footprint (0..w by 0..l), at the legs the tent spec puts down. */
 function tentBallast(g, w, l, t) {
-  for (const p of legs(w, l, resolveTent(w, l, t))) {
-    g.save(); g.translate(p.x, p.y); g.rotate(Math.atan2(p.ny, p.nx)); ballastUnit(g, p.step); g.restore();
+  const spec = resolveTent(w, l, t);
+  for (const p of legs(w, l, spec)) {
+    g.save(); g.translate(p.x, p.y); g.rotate(Math.atan2(p.ny, p.nx)); ballastUnit(g, p.step, spec.blocksPerLeg); g.restore();
   }
 }
 
@@ -625,6 +624,7 @@ function subfloor(g, w, l) {
 
 function chairGroup(g, w, l, { color = null }) {
   const { across, along } = REFERENCE_BY_ID[CHAIR_GROUP].grid;
+  const { width, length } = CHAIR_SEAT;
   const cols = gridCount(w, across), rows = gridCount(l, along);
   const seat = color || '#f1eee5';
   if (g.canvas.width / cols < 6 || g.canvas.height / rows < 6) {
@@ -634,16 +634,16 @@ function chairGroup(g, w, l, { color = null }) {
   }
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
-      const x = (col + 0.5) * across - 0.23;
-      const y = (row + 0.5) * along - 0.24;
-      rr(g, x, y, 0.46, 0.48, 0.045);
+      const x = (col + 0.5) * across - width / 2;
+      const y = (row + 0.5) * along - length / 2;
+      rr(g, x, y, width, length, 0.045);
       g.fillStyle = seat;
       g.fill();
       g.lineWidth = 0.022;
       g.strokeStyle = '#44464b';
       g.stroke();
       g.fillStyle = shade(seat, 0.62);
-      g.fillRect(x, y + 0.41, 0.46, 0.065);
+      g.fillRect(x, y + length - 0.065, width, 0.065);
     }
   }
 }
@@ -677,7 +677,8 @@ function render(templateId, width, length, color, maxPx, maxPpm, pad = 0, opts =
   const g = c.getContext('2d', { willReadFrequently: true });
   g.scale(c.width / W, c.height / L);
   g.translate(pad, pad);
-  if (opts.floor && draw !== tent && has3d(templateId)) {
+  if (opts.floor && draw !== tent && has3d(templateId, width, length)) {
+    if (templateId === CHAIR_GROUP) return c;
     // 3D view: the model is drawn by the 3D layer, so the plan keeps only a soft shadow
     g.fillStyle = 'rgba(0,0,0,.26)';
     if (templateId === 'round-table-60' || templateId === 'person') { g.beginPath(); g.ellipse(width / 2, length / 2, width / 2, length / 2, 0, 0, Math.PI * 2); g.fill(); }

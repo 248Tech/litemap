@@ -116,6 +116,8 @@ function render() {
   for (const b of document.querySelectorAll('[data-fabric]')) b.classList.toggle('on', b.dataset.fabric === s.color);
   $('#md-color').value = s.color;
   $('#md-ballast').checked = s.ballast;
+  $('#md-blocks-per-leg').value = spec.blocksPerLeg;
+  $('#md-blocks-per-leg').disabled = !s.ballast;
   const stock = STOCK.find((r) => Math.abs(r.width - s.w) < 0.02 && Math.abs(r.length - s.l) < 0.02);
   $('#md-stock').value = stock?.id || '';
 
@@ -170,6 +172,7 @@ document.addEventListener('input', (e) => {
   else if (t.id === 'md-bay') s.t.bay = pos;
   else if (t.id === 'md-color') s.color = t.value;
   else if (t.id === 'md-ballast') s.ballast = t.checked;
+  else if (t.id === 'md-blocks-per-leg') s.t.blocksPerLeg = v;
   else if (t.id === 'md-stock') { const r = STOCK.find((x) => x.id === t.value); if (r) { s.w = r.width; s.l = r.length; } }
   else return;
   touch();

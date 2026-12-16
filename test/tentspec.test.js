@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FT, resolveTent, cleanTent, roofFaces, legs, quantities } from '../public/js/tentspec.js';
+import { tentMesh } from '../public/js/tent3d.js';
+import { vehicleMesh } from '../public/js/vehicle3d.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
 
@@ -44,4 +46,25 @@ test('legs and quote quantities', () => {
   near(q.wallLength, 120 * FT);
   assert.equal(q.blocks, q.legs * 2);
   assert.ok(q.roof > q.footprint);
+});
+
+test('one block per leg halves the concrete count in quotes and meshes', () => {
+  const size = 20 * FT;
+  const one = { blocksPerLeg: 1 };
+  assert.deepEqual(cleanTent(one), one);
+  const q = quantities(size, size, resolveTent(size, size, one));
+  assert.equal(q.blocks, 8);
+  const count = (spec) => tentMesh(size, size, spec).faces.filter(({ color }) => color === '#aaa69c').length;
+  assert.ok(count(one) > 0);
+  assert.equal(count(one) * 2, count({}));
+});
+
+test('each chair occupies its own full-height seat position as a group expands', () => {
+  const seats = vehicleMesh('chair-group', 3.048, 2.7432, { color: '#f8f8f8' });
+  assert.ok(seats, 'chair groups have a mesh');
+  const backs = seats.filter(({ pts }) => pts.every(([, , z]) => z === 0.85));
+  assert.equal(backs.length, 15);
+  const xs = backs.map(({ pts }) => Math.min(...pts.map(([x]) => x)));
+  near(Math.min(...xs), 0.0748);
+  near(Math.max(...xs), 2.5132);
 });

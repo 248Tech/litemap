@@ -69,7 +69,10 @@ test('buildGlb writes a valid glTF binary that carries the editable recipe', () 
 
 test('ballast shows up in the 3D file and can be switched off', () => {
   const count = (d) => JSON.parse(new TextDecoder().decode(buildGlb(d).subarray(20, 20 + new DataView(buildGlb(d).buffer).getUint32(12, true)))).accessors[0].count;
-  assert.ok(count({ ...sample, ballast: true }) > count({ ...sample, ballast: false }));
+  const single = { ...sample, tent: { ...sample.tent, blocksPerLeg: 1 } };
+  assert.ok(count(sample) > count(single));
+  assert.ok(count(single) > count({ ...sample, ballast: false }));
+  assert.equal(readGlb(buildGlb(single)).tent.blocksPerLeg, 1);
   assert.equal(readGlb(buildGlb({ ...sample, ballast: false })).ballast, false);
 });
 

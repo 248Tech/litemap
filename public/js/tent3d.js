@@ -11,7 +11,7 @@
  * without a hidden bottom face), see-through faces are drawn back to front from
  * the real camera every frame, and window panes ("decals") get a depth offset.
  */
-import { FT, resolveTent, roofFaces, legs, wallBays, outward, lightness, SIDES } from './tentspec.js';
+import { FT, resolveTent, roofFaces, legs, ballastLayout, wallBays, outward, lightness, SIDES } from './tentspec.js';
 import { vehicleMesh } from './vehicle3d.js';
 import { localFrame } from './geo.js';
 
@@ -161,18 +161,16 @@ export function tentMesh(w, l, t, { color = '#f6f6f3', ballast = true } = {}) {
       box(out, cx - ps / 2, cy - ps / 2, base, cx + ps / 2, cy + ps / 2, base + plate, STEEL);
     }
     if (ballast) {
-      // ballast plate with two concrete blocks (blocks rest on the plate: no hidden bottom faces)
       const tx = -p.ny, ty = p.nx; // along the wall
-      const plateLen = Math.min(5.6 * FT, p.step - 0.4 * FT), blockL = (plateLen - 0.6 * FT) / 2;
+      const { plateLen, blocks } = ballastLayout(p.step, spec.blocksPerLeg);
       const at = (o, a) => [p.x + p.nx * o + tx * a, p.y + p.ny * o + ty * a];
       const rect = (o0, o1, a0, a1, z0, z1, c) => {
         const [ax, ay] = at(o0, a0), [bx, by] = at(o1, a1);
         box(out, Math.min(ax, bx), Math.min(ay, by), z0, Math.max(ax, bx), Math.max(ay, by), z1, c);
       };
       rect(-0.6 * FT, 3.6 * FT, -plateLen / 2, plateLen / 2, 0, 0.04, PLATE);
-      for (const k of [-1, 1]) {
-        const a0 = k * 0.05 * FT, a1 = k * (0.05 * FT + blockL);
-        rect(0.85 * FT, 3.35 * FT, Math.min(a0, a1), Math.max(a0, a1), 0.04, 0.04 + 2.5 * FT, BLOCK);
+      for (const [a0, a1] of blocks) {
+        rect(0.85 * FT, 3.35 * FT, a0, a1, 0.04, 0.04 + 2.5 * FT, BLOCK);
       }
     }
     // rafter from the top of this leg up the roof to the ridge (gable-end posts carry the end rafters instead)
@@ -557,8 +555,9 @@ export function tentLayer(id = 'lm-tents3d') {
           const dx = p.x - base.x;
           return [(dx - Math.round(dx)) / scale, (base.y - p.y) / scale, z * heightScale];
         };
-        const own = t.model ? vehicleMesh(t.model, w, l, { color: t.paint }) : null;
-        for (const f of own || tentMesh(w, l, t.tent || undefined, { color: t.color, ballast: t.ballast }).faces) faces.push({ ...f, id: t.id, pts: f.pts.map(toWorld) });
+        const modelFaces = t.model ? vehicleMesh(t.model, w, l, { color: t.paint }) ?? []
+          : tentMesh(w, l, t.tent || undefined, { color: t.color, ballast: t.ballast }).faces;
+        for (const f of modelFaces) faces.push({ ...f, id: t.id, pts: f.pts.map(toWorld) });
       }
     }
     mesh.set(faces);

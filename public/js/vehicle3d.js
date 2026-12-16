@@ -5,6 +5,7 @@
  * drawing dimensions and scale with the placed width/length.
  */
 import { outward, lightness } from './tentspec.js';
+import { CHAIR_GROUP, CHAIR_SEAT, REFERENCE_BY_ID, gridCount } from './references.js';
 
 /** Hex colour scaled per channel by f (clamped), so f > 1 lightens without overflowing into the next channel. */
 const tone = (c, f) => {
@@ -236,6 +237,26 @@ function roundTable(w, l, { color }) {
   return o;
 }
 
+function chairGroup(w, l, { color }) {
+  const out = [];
+  const { across, along } = REFERENCE_BY_ID[CHAIR_GROUP].grid;
+  const { width, length } = CHAIR_SEAT;
+  const cols = gridCount(w, across), rows = gridCount(l, along);
+  const paint = color || REFERENCE_BY_ID[CHAIR_GROUP].color;
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = (col + 0.5) * across - width / 2;
+      const y = (row + 0.5) * along - length / 2;
+      box(out, x, y, 0.42, x + width, y + length, 0.46, paint);
+      box(out, x, y + length - 0.065, 0.46, x + width, y + length, 0.85, paint);
+      for (const dx of [0.035, width - 0.06]) for (const dy of [0.035, length - 0.06]) {
+        box(out, x + dx, y + dy, 0, x + dx + 0.025, y + dy + 0.025, 0.42, STEEL);
+      }
+    }
+  }
+  return out;
+}
+
 function person(w, l) {
   const o = [];
   cyl(o, w / 2, l / 2, 0, 1.45, 0.2, '#3d6fa8', 12);
@@ -261,17 +282,21 @@ const MODELS = {
   'container-20': container('#a6452c'), 'container-40': container('#2e6a96'),
   forklift, 'boom-lift': boomLift, 'dumpster-30yd': dumpster, 'generator-towable': generator,
   'portable-toilet': toilet, 'banquet-table-8': banquet, 'round-table-60': roundTable, person,
+  [CHAIR_GROUP]: chairGroup,
   'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
 };
 
-/** True when a catalog template has a 3D model. */
-export const has3d = (templateId) => Boolean(MODELS[templateId]);
+/** Very large seating layouts retain their plan skin to bound mesh and picking costs. */
+export function has3d(templateId, w, l) {
+  if (templateId !== CHAIR_GROUP) return Boolean(MODELS[templateId]);
+  const { across, along } = REFERENCE_BY_ID[CHAIR_GROUP].grid;
+  return gridCount(w, across) * gridCount(l, along) <= 1200;
+}
 
 /** Shaded polygons for a catalog vehicle, or null when it has no 3D model. */
 export function vehicleMesh(templateId, w, l, opts = {}) {
-  const build = MODELS[templateId];
-  if (!build) return null;
-  const faces = build(w, l, opts);
+  if (!has3d(templateId, w, l)) return null;
+  const faces = MODELS[templateId](w, l, opts);
   for (const f of faces) { f.shade = lightness(outward(f.pts, f.inside)); delete f.inside; }
   return faces;
 }

@@ -57,6 +57,7 @@ export function openTentBuilder({ units = 'imperial', mode = 'place', init = {},
           <div class="field"><label title="Height of the legs / eaves. Leave empty for the usual height for this size.">Leg height</label><div class="row"><input type="number" class="input" id="tb-eave" min="1" step="0.5"><span class="unit">${u}</span></div></div>
           <div class="field"><label title="Ridge or peak height. Leave empty for a standard pitch.">Peak height</label><div class="row"><input type="number" class="input" id="tb-peak" min="1" step="0.5"><span class="unit">${u}</span></div></div>
           <div class="field"><label title="Spacing between legs along the walls. Leave empty for 10 ft frames or 5 m clearspan bays.">Bay spacing</label><div class="row"><input type="number" class="input" id="tb-bay" min="1" step="0.5"><span class="unit">${u}</span></div></div>
+          <div class="field"><label for="tb-blocks-per-leg">Ballast</label><select id="tb-blocks-per-leg"><option value="1">1 block per leg</option><option value="2">2 blocks per leg</option></select></div>
           <div class="subcard tb-walls">
             <h2>Sidewalls <span class="row-btns tb-all">${['none', 'solid', 'window', 'clear'].map((k) => `<button type="button" class="btn sm" data-all="${k}">All ${WALL_LABEL[k].toLowerCase()}</button>`).join('')}</span></h2>
             ${SIDES.map((side) => `<div class="field"><label>${SIDE_LABEL[side]}</label><div class="seg" data-side="${side}">${['none', 'solid', 'window', 'clear'].map((k) => `<button type="button" data-wall="${k}">${WALL_LABEL[k]}</button>`).join('')}</div></div>`).join('')}
@@ -82,6 +83,7 @@ export function openTentBuilder({ units = 'imperial', mode = 'place', init = {},
     $('#tb-eave', dlg).placeholder = `auto · ${toU(spec.eave)}`;
     $('#tb-peak', dlg).placeholder = `auto · ${toU(spec.auto.peak)}`;
     $('#tb-bay', dlg).placeholder = `auto · ${toU(spec.bay)}`;
+    $('#tb-blocks-per-leg', dlg).value = spec.blocksPerLeg;
     for (const b of dlg.querySelectorAll('[data-roof]')) b.classList.toggle('on', b.dataset.roof === (s.t.roof || 'auto'));
     $('[data-roof="auto"]', dlg).textContent = `Auto (${ROOF_LABEL[spec.auto.roof]})`;
     for (const g of dlg.querySelectorAll('[data-side]')) for (const b of g.querySelectorAll('[data-wall]')) b.classList.toggle('on', b.dataset.wall === spec.walls[g.dataset.side]);
@@ -110,6 +112,7 @@ export function openTentBuilder({ units = 'imperial', mode = 'place', init = {},
     else if (t.id === 'tb-eave') s.t.eave = pos;
     else if (t.id === 'tb-peak') s.t.peak = pos;
     else if (t.id === 'tb-bay') s.t.bay = pos;
+    else if (t.id === 'tb-blocks-per-leg') s.t.blocksPerLeg = v;
     else if (t.id === 'tb-color') s.color = t.value;
     else if (t.id === 'tb-stock') { const r = STOCK.find((x) => x.id === t.value); if (r) { s.w = r.width; s.l = r.length; } }
     else return;

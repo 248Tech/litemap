@@ -387,6 +387,7 @@ function buildSpec(serverUrl) {
                 eave: { type: 'number', minimum: 1.5, maximum: 8, description: 'Leg (eave) height in meters.' },
                 peak: { type: 'number', minimum: 2, maximum: 25, description: 'Ridge or peak height in meters; must be above `eave`.' },
                 bay: { type: 'number', minimum: 1, maximum: 12, description: 'Leg spacing along the walls in meters.' },
+                blocksPerLeg: { type: 'integer', enum: [1, 2], default: 2, description: 'Concrete ballast blocks on the plate at each leg.' },
                 walls: {
                   type: 'object', description: 'Sidewall per side. Front is the end facing `rotation`.',
                   properties: Object.fromEntries(['front', 'back', 'left', 'right'].map((s) => [s, { type: 'string', enum: ['none', 'solid', 'window', 'clear'] }])),
@@ -416,8 +417,8 @@ function buildSpec(serverUrl) {
             width: { type: 'number', minimum: 1, maximum: 200, description: 'Meters across.' },
             length: { type: 'number', minimum: 1, maximum: 400, description: 'Meters along.' },
             color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#f6f6f3', description: 'Fabric colour.' },
-            ballast: { type: 'boolean', default: true, description: 'Show a ballast plate with two concrete blocks at every leg.' },
-            tent: { type: 'object', description: 'Same object as `reference.tent` (roof, eave, peak, bay, walls). Omitted fields use defaults for the size.' },
+            ballast: { type: 'boolean', default: true, description: 'Show the configured ballast at each leg.' },
+            tent: { type: 'object', description: 'Same object as `reference.tent` (roof, eave, peak, bay, walls, blocksPerLeg). Omitted fields use defaults for the size.' },
           },
           required: ['width', 'length'],
         },
