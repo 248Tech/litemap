@@ -7,6 +7,7 @@
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
 import { has3d } from './vehicle3d.js';
+import { BLACK_SUBFLOOR, CHAIR_GROUP, REFERENCE_BY_ID, gridCount } from './references.js';
 import { FT, resolveTent, roofFaces, wallBays, legs, outward, lightness, SIDES } from './tentspec.js';
 
 const MAX_PX = 1024;
@@ -601,9 +602,56 @@ function soccer(g, w, l) {
   }
 }
 
+function subfloor(g, w, l) {
+  const { across, along } = REFERENCE_BY_ID[BLACK_SUBFLOOR].grid;
+  const cols = gridCount(w, across), rows = gridCount(l, along);
+  g.fillStyle = '#24262a';
+  g.fillRect(0, 0, w, l);
+  g.strokeStyle = '#555961';
+  g.lineWidth = 0.025;
+  g.beginPath();
+  if (g.canvas.width / cols >= 3) {
+    for (let col = 1; col < cols; col++) {
+      g.moveTo(col * across, 0); g.lineTo(col * across, l);
+    }
+  }
+  if (g.canvas.height / rows >= 3) {
+    for (let row = 1; row < rows; row++) {
+      g.moveTo(0, row * along); g.lineTo(w, row * along);
+    }
+  }
+  g.stroke();
+}
+
+function chairGroup(g, w, l, { color = null }) {
+  const { across, along } = REFERENCE_BY_ID[CHAIR_GROUP].grid;
+  const cols = gridCount(w, across), rows = gridCount(l, along);
+  const seat = color || '#f1eee5';
+  if (g.canvas.width / cols < 6 || g.canvas.height / rows < 6) {
+    g.fillStyle = shade(seat, 0.8);
+    g.fillRect(0, 0, w, l);
+    return;
+  }
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = (col + 0.5) * across - 0.23;
+      const y = (row + 0.5) * along - 0.24;
+      rr(g, x, y, 0.46, 0.48, 0.045);
+      g.fillStyle = seat;
+      g.fill();
+      g.lineWidth = 0.022;
+      g.strokeStyle = '#44464b';
+      g.stroke();
+      g.fillStyle = shade(seat, 0.62);
+      g.fillRect(x, y + 0.41, 0.46, 0.065);
+    }
+  }
+}
+
 /* ---------------------------------------------------------------- registry */
 const DRAW = {
   'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
+  [BLACK_SUBFLOOR]: subfloor, [CHAIR_GROUP]: chairGroup,
   car, pickup, 'box-truck-26': boxTruck, 'semi-53': semi, 'trailer-53': trailer,
   'container-20': (g, w, l, o) => container(g, w, l, o, '#a6452c'),
   'container-40': (g, w, l, o) => container(g, w, l, o, '#2e6a96'),

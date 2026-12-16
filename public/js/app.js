@@ -3,7 +3,10 @@
  */
 import * as geo from './geo.js';
 import { tileArea, MAX_TILES } from './tiles.js';
-import { REFERENCE_OBJECTS, REFERENCE_CATEGORIES, REFERENCE_BY_ID, addReferenceObjects } from './references.js';
+import {
+  REFERENCE_OBJECTS, REFERENCE_CATEGORIES, REFERENCE_BY_ID, BLACK_SUBFLOOR,
+  addReferenceObjects, gridCount, maxGridCount, snapGridDimensions,
+} from './references.js';
 import { openObjectDialog, objectThumb } from './object-upload.js';
 import { skinUrl, skinThumb, hasSkin, ballastPad } from './skins.js';
 import { isTent, cleanTent, resolveTent } from './tentspec.js';
@@ -132,6 +135,10 @@ function setVerts(f, v) {
 function refresh(f) {
   const r = f.properties.reference;
   if (r) {
+    if (gridOf(r)) {
+      r.shape = 'rect';
+      Object.assign(r, snapGridDimensions(r.templateId, r.width, r.length));
+    }
     if (r.shape === 'circle') r.length = r.width;
     f.geometry = { type: 'Polygon', coordinates: [geo.footprintRing({ ...r, clearance: 0 })] };
   }
@@ -437,7 +444,9 @@ const objImageUrl = (id) => `${location.origin}/api/v1/objects/${encodeURICompon
 const firstObjLayer = () => map?.getStyle()?.layers.find((l) => l.id.startsWith('lm-obj-'))?.id;
 function addObjLayer(id, spec) {
   map.addSource(id, { type: 'image', url: spec.url, coordinates: spec.coordinates });
-  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': spec.opacity, 'raster-fade-duration': 0 } }, map.getLayer('lm-fill') ? 'lm-fill' : undefined);
+  const above = spec.underlay && map.getStyle().layers.find((layer) =>
+    objImages.has(layer.id) && !objImages.get(layer.id).underlay)?.id;
+  map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': spec.opacity, 'raster-fade-duration': 0 } }, above || (map.getLayer('lm-fill') ? 'lm-fill' : undefined));
 }
 function putObjImage(id, spec) {
   const prev = objImages.get(id);
@@ -463,6 +472,8 @@ const imageCorners = (pts) => [pts[3], pts[2], pts[1], pts[0]].map((p) => [p[0],
 
 /* Catalog objects get a procedurally drawn top-down skin (skins.js) on the same image layers. */
 const skinned = (r) => state.showSkins && !r.objectId && hasSkin(r.templateId);
+const gridOf = (r) => r.objectId ? null : REFERENCE_BY_ID[r.templateId]?.grid;
+const isSubfloor = (r) => !r.objectId && r.templateId === BLACK_SUBFLOOR;
 /** Tint only when the user picked a colour other than the catalog default. */
 const skinTint = (r, color) => (color && color !== REFERENCE_BY_ID[r.templateId]?.color && color !== DEFAULT_COLORS.reference ? color : null);
 /** Tents carry ballast plates outside the wall line, so their skin image is padded on every side. */
@@ -474,7 +485,7 @@ function skinSpec(r, color, center = r.center, rotation = r.rotation, opacity = 
   // in 3D the tent roof / vehicle body is drawn by the 3D layer; the sprite keeps only the floor / shadow
   const opts = isTent(r.templateId) ? { tent: r.tent, floor: state.show3d } : has3d(r.templateId) ? { floor: state.show3d } : {};
   const url = skinUrl(r.templateId, r.width, r.shape === 'circle' ? r.width : r.length, skinTint(r, color), skinPad(r), opts);
-  return url ? { url, coordinates: skinCorners(r, center, rotation), opacity } : null;
+  return url ? { url, coordinates: skinCorners(r, center, rotation), opacity, underlay: isSubfloor(r) } : null;
 }
 
 class View {
@@ -576,9 +587,9 @@ function renderFeature(f) {
     const imgId = `lm-obj-${f.id}`;
     if (r.objectId) putObjImage(imgId, { url: objImageUrl(r.objectId), coordinates: imageCorners(pts), opacity: r.opacity ?? 1 });
     else if (skinned(r)) {
-      // while a corner is dragged, stretch the current skin; it is redrawn at the new size on release
+      // Grid skins must redraw at each whole-cell size to keep details to scale.
       const prev = objImages.get(imgId);
-      const spec = drag?.fid === f.id && drag.type === 'resize' && prev
+      const spec = drag?.fid === f.id && drag.type === 'resize' && prev && !gridOf(r)
         ? { ...prev, coordinates: skinCorners(r) }
         : skinSpec(r, c);
       if (spec) putObjImage(imgId, spec); else removeObjImage(imgId);
@@ -966,7 +977,7 @@ function hitTest(ll, ev) {
   const tol = metersPerPixel(ev) * 9;
   const frame = geo.localFrame(ll);
   const P = [0, 0];
-  let areaHit = null, areaSize = Infinity;
+  let floorHit = null, areaHit = null, areaSize = Infinity;
   for (let i = state.features.length - 1; i >= 0; i--) {
     const f = state.features[i], k = f.properties.kind;
     if (f.properties.hidden && f.id !== state.selectedId) continue;
@@ -977,14 +988,17 @@ function hitTest(ll, ev) {
       for (let j = 1; j < pts.length; j++) if (geo.pointSegmentDistance(P, pts[j - 1], pts[j]) < t2) return f.id;
     }
     if (k === 'text' && Math.hypot(...pts[0]) < tol * 2) return f.id;
-    if (k === 'reference' && geo.pointInRing(P, pts)) return f.id;
+    if (k === 'reference' && geo.pointInRing(P, pts)) {
+      if (!isSubfloor(f.properties.reference)) return f.id;
+      floorHit ??= f.id;
+    }
     if (k === 'area') {
       const onEdge = pts.some((p, j) => geo.pointSegmentDistance(P, p, pts[(j + 1) % pts.length]) < tol);
       if (onEdge) return f.id;
       if (geo.pointInRing(P, pts) && f.properties.metrics.areaM2 < areaSize) { areaHit = f.id; areaSize = f.properties.metrics.areaM2; }
     }
   }
-  return areaHit;
+  return floorHit || areaHit;
 }
 
 /* ---- handle dragging */
@@ -1044,7 +1058,10 @@ function applyDrag(e) {
   } else if (d.type === 'resize') {
     const r = p.reference, r0 = d.ref0;
     const { width, length } = geo.referenceHandleSize(r, ll);
-    if (r.shape === 'circle') {
+    if (gridOf(r)) {
+      r.width = width;
+      r.length = length;
+    } else if (r.shape === 'circle') {
       r.width = r.length = Math.max(0.1, width);
     } else {
       if (r.objectId && r.lockAspect ? !e.shiftKey : e.shiftKey) {
@@ -1630,6 +1647,7 @@ function renderInspector() {
     const r = p.reference;
     const tpl = tplOf(r);
     const img = Boolean(r.objectId);
+    const grid = gridOf(r);
     const scale = tpl ? Math.round((r.width / tpl.width) * 100) : 100;
     const areas = state.features.filter((x) => x.properties.kind === 'area');
     // stretch is measured against the picture's own proportions
@@ -1641,16 +1659,19 @@ function renderInspector() {
       <div class="field"><label>Object</label>
         <select id="i-tpl" ${ro}>${REFERENCE_CATEGORIES.map((cat) => `<optgroup label="${esc(cat)}">${REFERENCE_OBJECTS.filter((o) => o.category === cat).map((o) => `<option value="${o.id}" ${o.id === r.templateId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>`;
     body += `
-      <div class="field"><label>${r.shape === 'circle' ? 'Diameter' : 'Width'}</label><div class="row"><input type="number" class="input" id="i-w" step="0.5" min="0.1" value="${val(r.width)}" ${ro}><span class="unit">${u}</span></div></div>
-      ${r.shape === 'circle' ? '' : `<div class="field"><label>Length</label><div class="row"><input type="number" class="input" id="i-l" step="0.5" min="0.1" value="${val(r.length)}" ${ro}><span class="unit">${u}</span></div></div>`}
+      ${grid ? `
+        <div class="field"><label for="i-cols">${isSubfloor(r) ? 'Tiles across' : 'Chairs per row'}</label><input type="number" class="input" id="i-cols" min="1" max="${maxGridCount(grid.across)}" step="1" value="${gridCount(r.width, grid.across)}" ${ro}></div>
+        <div class="field"><label for="i-rows">Rows</label><input type="number" class="input" id="i-rows" min="1" max="${maxGridCount(grid.along)}" step="1" value="${gridCount(r.length, grid.along)}" ${ro}></div>` : `
+        <div class="field"><label>${r.shape === 'circle' ? 'Diameter' : 'Width'}</label><div class="row"><input type="number" class="input" id="i-w" step="0.5" min="0.1" value="${val(r.width)}" ${ro}><span class="unit">${u}</span></div></div>
+        ${r.shape === 'circle' ? '' : `<div class="field"><label>Length</label><div class="row"><input type="number" class="input" id="i-l" step="0.5" min="0.1" value="${val(r.length)}" ${ro}><span class="unit">${u}</span></div></div>`}`}
       ${img ? `<div class="field"><label></label><label class="toggle small"><input type="checkbox" id="i-lock" ${r.lockAspect ? 'checked' : ''} ${ro}> Keep proportions</label></div>
         <div class="field"><label>Opacity</label><div class="row"><input type="range" id="i-op" min="10" max="100" step="5" value="${Math.round((r.opacity ?? 1) * 100)}" ${ro}><span class="unit" id="i-op-v">${Math.round((r.opacity ?? 1) * 100)}%</span></div></div>` : ''}
-      ${tpl ? `<div class="field"><label>Scale</label><div class="row"><input type="range" id="i-scale" min="10" max="400" step="1" value="${scale}" ${ro}><span class="unit" id="i-scale-v">${scale}%</span></div></div>` : ''}
+      ${tpl && !grid ? `<div class="field"><label>Scale</label><div class="row"><input type="range" id="i-scale" min="10" max="400" step="1" value="${scale}" ${ro}><span class="unit" id="i-scale-v">${scale}%</span></div></div>` : ''}
       ${r.shape === 'circle' ? '' : `<div class="field"><label>Rotation</label><div class="row"><input type="range" id="i-rot-r" min="0" max="359.9" step="0.1" value="${r.rotation}" ${ro}><input type="number" class="input" id="i-rot" style="width:72px" step="1" value="${+r.rotation.toFixed(1)}" ${ro}><span class="unit">°</span></div></div>`}
       <div class="field"><label title="Kept clear on every side (stakes, guy lines, egress)">Clearance</label><div class="row"><input type="number" class="input" id="i-clear" step="0.5" min="0" value="${val(r.clearance)}" ${ro}><span class="unit">${u}</span></div></div>
       ${isTent(r.templateId) && !img ? tentCard(r) : ''}
       ${READONLY ? '' : `<div class="row-btns">
-        ${r.shape === 'circle' ? '' : `<button type="button" class="btn sm" data-act="rot90">Rotate 90°</button>${img ? '' : '<button type="button" class="btn sm" data-act="swap">Swap W/L</button>'}`}
+        ${r.shape === 'circle' ? '' : `<button type="button" class="btn sm" data-act="rot90">Rotate 90°</button>${img || grid ? '' : '<button type="button" class="btn sm" data-act="swap">Swap W/L</button>'}`}
         <button type="button" class="btn sm" data-act="reset-size" ${tpl ? '' : 'disabled'}>${img ? 'Original size' : 'Reset size'}</button>
       </div>
       <div class="subcard">
@@ -1659,10 +1680,10 @@ function renderInspector() {
           <div class="field"><label>Area</label><select id="i-area">${areas.map((a) => `<option value="${esc(a.id)}">${esc(a.properties.name)} (${esc(fmtA(a.properties.metrics.areaM2).split(' · ')[0])})</option>`).join('')}</select></div>
           <div class="row-btns">
             <button type="button" class="btn sm" data-act="fit" title="Find a placement inside the area with the most margin">Will it fit?</button>
-            <button type="button" class="btn sm" data-act="largest" title="Largest uniform scale that still fits">Largest fit</button>
+            ${grid ? '' : '<button type="button" class="btn sm" data-act="largest" title="Largest uniform scale that still fits">Largest fit</button>'}
             <button type="button" class="btn sm" data-act="pack" title="How many copies tile into the area">How many fit?</button>
           </div>
-          <div id="i-fit-result"></div>` : '<p class="muted small">Outline an area to check whether this object fits, find the largest size that fits, or count how many fit.</p>'}
+          <div id="i-fit-result"></div>` : `<p class="muted small">Outline an area to check whether this object fits${grid ? '' : ', find the largest size that fits,'} or count how many fit.</p>`}
       </div>`}`;
   }
 
@@ -1712,8 +1733,12 @@ function metricsHtml(f) {
   }
   if (p.kind === 'reference') {
     const r = p.reference;
+    const grid = gridOf(r);
+    const count = grid ? gridCount(r.width, grid.across) * gridCount(r.length, grid.along) : 0;
+    const item = isSubfloor(r) ? 'tile' : 'chair';
     const outer = r.clearance > 0 ? geo.ringArea(geo.footprintRing(r)) : null;
-    return `<div class="stat"><b>${esc(fmtA(m.areaM2).split(' · ')[0])}</b><span>Footprint</span></div>
+    return `${grid ? `<div class="stat wide"><b>${count.toLocaleString()} ${item}${count === 1 ? '' : 's'}</b><span>${esc(geo.fmtDims(r.width, r.length, state.units, 'rect'))}</span></div>` : ''}
+      <div class="stat"><b>${esc(fmtA(m.areaM2).split(' · ')[0])}</b><span>Footprint</span></div>
       <div class="stat"><b>${outer ? esc(fmtA(outer).split(' · ')[0]) : '—'}</b><span>With clearance</span></div>`;
   }
   if (p.kind === 'drawing') return `<div class="stat wide"><b>${esc(fmtL(m.lengthM))}</b><span>Stroke length · ${m.vertices} points</span></div>`;
@@ -1729,6 +1754,11 @@ function renderInspectorLive(f) {
     const set = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = v; };
     set('#i-w', +geo.toUnit(r.width, state.units).toFixed(2));
     set('#i-l', +geo.toUnit(r.length, state.units).toFixed(2));
+    const grid = gridOf(r);
+    if (grid) {
+      set('#i-cols', gridCount(r.width, grid.across));
+      set('#i-rows', gridCount(r.length, grid.along));
+    }
     set('#i-rot', +r.rotation.toFixed(1));
     set('#i-rot-r', r.rotation);
     const tpl = tplOf(r);
@@ -1791,6 +1821,16 @@ function bindInspector() {
         if (!isTent(tpl.id)) delete r.tent;
         if (wasDefaultName) p.name = tpl.name;
       }, { rerender: true });
+    } else if (t.id === 'i-cols' || t.id === 'i-rows') {
+      edit((f, p, r) => {
+        const grid = gridOf(r);
+        const across = t.id === 'i-cols';
+        const axis = across ? 'width' : 'length';
+        const step = across ? grid.across : grid.along;
+        const count = gridCount((num(t) ?? r[axis] / step) * step, step);
+        t.value = count;
+        r[axis] = count * step;
+      });
     } else if (t.id === 'i-lock') {
       edit((f, p, r) => { r.lockAspect = t.checked; });
       updateHint();
@@ -1860,7 +1900,7 @@ function runFit(mode, f) {
     try {
       if (mode === 'fit') {
         const res = geo.fitFootprint(area.geometry, opts);
-        if (!res.fits) return show(false, `<b>Doesn't fit</b> in ${esc(area.properties.name)} at this size${r.clearance ? ' and clearance' : ''}. Try <i>Largest fit</i>.`);
+        if (!res.fits) return show(false, `<b>Doesn't fit</b> in ${esc(area.properties.name)} at this size${r.clearance ? ' and clearance' : ''}.${gridOf(r) ? '' : ' Try <i>Largest fit</i>.'}`);
         pushUndo();
         Object.assign(r, { center: res.center, rotation: r.shape === 'circle' ? r.rotation : res.rotation });
         refresh(f); renderEditedFeature(f); renderInspectorLive(f); markDirty();

@@ -13,6 +13,15 @@ const V = 'Vehicles & equipment';
 const S = 'Site furniture';
 const P = 'Sports & venues';
 const C = 'Custom';
+export const CHAIR_GROUP = 'chair-group';
+export const BLACK_SUBFLOOR = 'black-subfloor-4x4';
+
+const CHAIR_SPACING = { across: 0.6096, along: 0.9144 }; // 2 ft per chair, 3 ft per row
+const TILE_SIZE = { across: 1.2192, along: 1.2192 }; // exactly 4 ft
+
+// Match the site API's existing 10 km dimension limit, rounding to whole cells.
+export const maxGridCount = (step) => Math.floor(10000 / step);
+export const gridCount = (size, step) => Math.max(1, Math.min(maxGridCount(step), Math.round(size / step) || 1));
 
 /* Tent ids are stable (`tent-<w>x<l>` in feet, `tent-<w>x<l>m` in metres): saved sites refer to them. */
 const tent = (w, l, category = w >= 50 ? TC : TF) => ({
@@ -44,6 +53,7 @@ export const REFERENCE_OBJECTS = [
   ...METRIC.map(([w, l]) => tentM(w, l)),
   { id: 'stage-16x24', category: T, name: 'Stage 16×24 ft', shape: 'rect', width: ft(16), length: ft(24), color: '#bf5af2' },
   { id: 'dance-floor-20x20', category: T, name: 'Dance floor 20×20 ft', shape: 'rect', width: ft(20), length: ft(20), color: '#bf5af2' },
+  { id: BLACK_SUBFLOOR, category: T, name: 'Black subfloor · 4×4 ft tiles', shape: 'rect', width: TILE_SIZE.across, length: TILE_SIZE.along, color: '#24262a', grid: TILE_SIZE },
 
   { id: 'car', category: V, name: 'Car (sedan)', shape: 'rect', width: 1.85, length: 4.8, color: '#64d2ff' },
   { id: 'pickup', category: V, name: 'Pickup truck', shape: 'rect', width: 2.03, length: 5.9, color: '#64d2ff' },
@@ -63,6 +73,7 @@ export const REFERENCE_OBJECTS = [
   { id: 'portable-toilet', category: S, name: 'Portable toilet', shape: 'rect', width: ft(4), length: ft(4), color: '#30d158' },
   { id: 'banquet-table-8', category: S, name: '8 ft banquet table', shape: 'rect', width: ft(2.5), length: ft(8), color: '#30d158' },
   { id: 'round-table-60', category: S, name: '60" round w/ chairs', shape: 'circle', width: ft(10), length: ft(10), color: '#30d158' },
+  { id: CHAIR_GROUP, category: S, name: 'Chair group', shape: 'rect', width: 4 * CHAIR_SPACING.across, length: 2 * CHAIR_SPACING.along, color: '#f1eee5', grid: CHAIR_SPACING },
   { id: 'person', category: S, name: 'Person', shape: 'circle', width: 0.6, length: 0.6, color: '#ffd60a' },
 
   { id: 'basketball-court', category: P, name: 'Basketball court', shape: 'rect', width: ft(50), length: ft(94), color: '#ff375f' },
@@ -77,6 +88,15 @@ export const REFERENCE_OBJECTS = [
 
 export const REFERENCE_CATEGORIES = [...new Set(REFERENCE_OBJECTS.map((r) => r.category))];
 export const REFERENCE_BY_ID = Object.fromEntries(REFERENCE_OBJECTS.map((r) => [r.id, r]));
+
+export function snapGridDimensions(id, width, length) {
+  const grid = REFERENCE_BY_ID[id]?.grid;
+  if (!grid) return { width, length };
+  return {
+    width: gridCount(width, grid.across) * grid.across,
+    length: gridCount(length, grid.along) * grid.along,
+  };
+}
 
 /**
  * Add a local catalog (data/catalog.json, loaded by the server and fetched by the

@@ -44,3 +44,39 @@ test('a catalog tent brings its own roof, heights and walls unless the request s
   assert.equal(a.width, 12.192);
   assert.deepEqual(b.tent, { roof: 'gable' });
 });
+
+test('the equipment catalog includes ready-to-place chair groups and exact 4 ft subfloor tiles', async () => {
+  const { body } = await call('GET', '/api/v1/reference-objects');
+  const chairs = body.items.find((item) => item.id === 'chair-group');
+  const subfloor = body.items.find((item) => item.id === 'black-subfloor-4x4');
+  assert.ok(chairs, 'chair group is available in the catalog');
+  assert.equal(chairs.width, 2.4384);
+  assert.equal(chairs.length, 1.8288);
+  assert.ok(subfloor, 'black subfloor is available in the catalog');
+  assert.equal(subfloor.width, 1.2192);
+  assert.equal(subfloor.length, 1.2192);
+});
+
+test('saved grid equipment expands in whole units and reloads as one object per grid', async () => {
+  const geometry = { type: 'Point', coordinates: [-83, 42.5] };
+  const grid = (templateId, width, length) => ({
+    type: 'Feature', geometry, properties: { reference: { templateId, width, length, rotation: 45 } },
+  });
+  const site = await call('POST', '/api/v1/sites', { name: 'Equipment', features: [
+    grid('chair-group', 3.03, 2.74),
+    grid('black-subfloor-4x4', 12.1, 7.2),
+  ] });
+  assert.equal(site.status, 201);
+  const saved = await call('GET', `/api/v1/sites/${site.body.id}`);
+  const features = saved.body.features.features;
+  assert.equal(features.length, 2);
+  const [[chairWidth, chairLength], [floorWidth, floorLength]] = features.map((feature) => {
+    const { width, length, rotation } = feature.properties.reference;
+    assert.equal(rotation, 45);
+    return [width, length];
+  });
+  assert.ok(Math.abs(chairWidth - 3.048) < 1e-10);
+  assert.ok(Math.abs(chairLength - 2.7432) < 1e-10);
+  assert.ok(Math.abs(floorWidth - 12.192) < 1e-10);
+  assert.ok(Math.abs(floorLength - 7.3152) < 1e-10);
+});

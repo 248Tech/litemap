@@ -1,6 +1,6 @@
 /* Validation + normalization of sites and features. Metrics are always recomputed server-side. */
 import { measureGeometry, footprintRing, centroid, closeRing, normDeg, openRing } from '../public/js/geo.js';
-import { REFERENCE_BY_ID } from '../public/js/references.js';
+import { REFERENCE_BY_ID, snapGridDimensions } from '../public/js/references.js';
 import { ROOFS, WALLS, SIDES, LIMITS, isTent, cleanTent } from '../public/js/tentspec.js';
 import { newId } from './store.js';
 
@@ -134,10 +134,12 @@ export function normalizeFeature(input, index = 0) {
     const r = isObj(p.reference) ? p.reference : {};
     const tpl = r.templateId ? REFERENCE_BY_ID[r.templateId] : null;
     if (r.templateId && !tpl) bad(`unknown reference templateId: ${r.templateId}`);
-    const shape = r.shape ?? tpl?.shape ?? 'rect';
-    if (!['rect', 'circle'].includes(shape)) bad('reference.shape must be rect or circle');
-    const width = finite(r.width ?? tpl?.width, 'reference.width', { min: 0.01, max: 10000 });
-    const length = shape === 'circle' ? width : finite(r.length ?? tpl?.length ?? width, 'reference.length', { min: 0.01, max: 10000 });
+    const requestedShape = r.shape ?? tpl?.shape ?? 'rect';
+    if (!['rect', 'circle'].includes(requestedShape)) bad('reference.shape must be rect or circle');
+    const shape = tpl?.grid && !r.objectId ? 'rect' : requestedShape;
+    const rawWidth = finite(r.width ?? tpl?.width, 'reference.width', { min: 0.01, max: 10000 });
+    const rawLength = shape === 'circle' ? rawWidth : finite(r.length ?? tpl?.length ?? rawWidth, 'reference.length', { min: 0.01, max: 10000 });
+    const { width, length } = snapGridDimensions(r.objectId ? null : tpl?.id, rawWidth, rawLength);
     const rotation = normDeg(finite(r.rotation ?? 0, 'reference.rotation'));
     const clearance = finite(r.clearance ?? 0, 'reference.clearance', { min: 0, max: 1000 });
     let center = r.center;
