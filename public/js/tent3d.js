@@ -555,7 +555,7 @@ export function tentLayer(id = 'lm-tents3d') {
           const dx = p.x - base.x;
           return [(dx - Math.round(dx)) / scale, (base.y - p.y) / scale, z * heightScale];
         };
-        const modelFaces = t.model ? vehicleMesh(t.model, w, l, { color: t.paint, stageStairs: t.stageStairs }) ?? []
+        const modelFaces = t.model ? vehicleMesh(t.model, w, l, { color: t.paint, stageStairs: t.stageStairs, stageSkirt: t.stageSkirt }) ?? []
           : tentMesh(w, l, t.tent || undefined, { color: t.color, ballast: t.ballast }).faces;
         for (const f of modelFaces) faces.push({ ...f, id: t.id, pts: f.pts.map(toWorld) });
       }

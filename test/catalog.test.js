@@ -106,10 +106,13 @@ test('both stages have black skirting and six stair treads beyond the deck', () 
     const faces = vehicleMesh(templateId, width, length);
     const stairTreads = faces.filter(({ pts }) =>
       pts.every(([, y, z]) => y >= length && z === pts[0][2] && z > 0) &&
-      pts.some(([, y]) => y > length + 0.02));
+      Math.max(...pts.map(([x]) => x)) - Math.min(...pts.map(([x]) => x)) > 0.8);
     assert.equal(stairTreads.length, 6);
     assert.equal(new Set(stairTreads.map(({ pts }) => pts[0][2])).size, 6);
-    assert.ok(Math.abs(Math.max(...stairTreads.flatMap(({ pts }) => pts.map(([, y]) => y))) - length - 1.68) < 1e-9);
+    assert.ok(stairTreads.every(({ pts }) => Math.max(...pts.map(([, y]) => y)) - Math.min(...pts.map(([, y]) => y)) < 0.28));
+    const topTread = Math.max(...stairTreads.map(({ pts }) => pts[0][2]));
+    const stairFaces = faces.filter(({ pts }) => pts.every(([, y]) => y >= length + 0.02));
+    assert.ok(stairFaces.some(({ pts }) => pts.some(([, , z]) => z > topTread + 0.7)), 'handrails rise above the stair treads');
     assert.ok(faces.some(({ color, pts }) => color === '#202126' && pts.some(([, , z]) => z === 0)));
   }
 });
@@ -118,12 +121,17 @@ test('stage stair placement survives saving and drives the 3D layout', async () 
   const geometry = { type: 'Point', coordinates: [-83, 42.5] };
   const layouts = ['left', 'right', 'both'];
   const site = await call('POST', '/api/v1/sites', { name: 'Stair layouts', features: layouts.map((stageStairs) => ({
-    type: 'Feature', geometry, properties: { reference: { templateId: 'modular-staging', stageStairs } },
+    type: 'Feature', geometry, properties: { reference: { templateId: 'modular-staging', stageStairs, stageSkirt: stageStairs !== 'left' } },
   })) });
   assert.equal(site.status, 201);
   const saved = await call('GET', `/api/v1/sites/${site.body.id}`);
   const references = saved.body.features.features.map((f) => f.properties.reference);
   assert.deepEqual(references.map((r) => r.stageStairs), layouts);
+  assert.deepEqual(references.map((r) => r.stageSkirt), [false, true, true]);
+  const { templateId, width, length } = references[0];
+  const withoutSkirt = vehicleMesh(templateId, width, length, { stageSkirt: false });
+  assert.ok(!withoutSkirt.some(({ color }) => color === '#202126'));
+  assert.ok(withoutSkirt.some(({ pts }) => pts.every(([x, y]) => x > 0 && x < width && y > 0 && y < length) && pts.some(([, , z]) => z === 0)));
   const sides = references.map(({ templateId, width, length, stageStairs }) => {
     const points = vehicleMesh(templateId, width, length, { stageStairs })
       .flatMap(({ pts }) => pts).filter(([, y]) => y > length + 0.02);

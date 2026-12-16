@@ -9,7 +9,7 @@
 import { has3d } from './vehicle3d.js';
 import {
   BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
-  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, isStage, stageStairSpans,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_TREAD_GAP, STAGE_SKIRT_COLOR, STAIR_FRAME_COLOR, isStage, stageStairSpans,
 } from './references.js';
 import { FT, resolveTent, roofFaces, wallBays, legs, ballastLayout, outward, lightness, SIDES } from './tentspec.js';
 
@@ -202,7 +202,7 @@ function tentBallast(g, w, l, t) {
 /** Padding around a stage skin so its stairs can extend beyond the deck. */
 export const stageSkinPad = (id) => isStage(id) ? STAGE_TREADS * STAGE_TREAD_DEPTH + 0.03 : 0;
 
-function stage(g, w, l, { color, stageStairs }) {
+function stage(g, w, l, { color, stageStairs, stageSkirt = true }) {
   const deck = color || '#2f3034';
   g.fillStyle = deck; g.fillRect(0, 0, w, l);
   noise(g, 10, 3);
@@ -211,17 +211,18 @@ function stage(g, w, l, { color, stageStairs }) {
   if (g.canvas.width * across / w >= 3) for (let x = across; x < w - 0.01; x += across) line(g, x, 0, x, l);
   if (g.canvas.height * along / l >= 3) for (let y = along; y < l - 0.01; y += along) line(g, 0, y, w, y);
   g.fillStyle = shade(deck, 1.5); g.fillRect(0, 0, w, 0.08); // lit front edge
-  g.strokeStyle = STAGE_SKIRT_COLOR; g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
+  g.strokeStyle = stageSkirt ? STAGE_SKIRT_COLOR : shade(deck, 0.65);
+  g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
   const run = STAGE_TREADS * STAGE_TREAD_DEPTH;
   g.fillStyle = '#4e5056';
-  g.lineWidth = 0.025;
   for (const [left, right] of stageStairSpans(w, stageStairs)) {
-    g.fillRect(left, l, right - left, run);
-    g.strokeRect(left, l, right - left, run);
-    for (let i = 1; i < STAGE_TREADS; i++) {
-      const y = l + i * STAGE_TREAD_DEPTH;
-      line(g, left, y, right, y);
+    for (let i = 0; i < STAGE_TREADS; i++) {
+      g.fillRect(left, l + i * STAGE_TREAD_DEPTH, right - left, STAGE_TREAD_DEPTH - STAGE_TREAD_GAP);
     }
+    g.strokeStyle = STAIR_FRAME_COLOR;
+    g.lineWidth = Math.min(0.035, (right - left) / 8);
+    line(g, left + g.lineWidth / 2, l, left + g.lineWidth / 2, l + run);
+    line(g, right - g.lineWidth / 2, l, right - g.lineWidth / 2, l + run);
   }
 }
 
@@ -718,7 +719,7 @@ const CACHE_MAX = 64;
  */
 export function skinUrl(templateId, width, length, color, pad = 0, opts = {}) {
   if (!drawerFor(templateId)) return null;
-  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}|${opts.stageStairs || ''}`;
+  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}|${opts.stageStairs || ''}|${opts.stageSkirt === false ? 0 : 1}`;
   let url = cache.get(key);
   if (url) { cache.delete(key); cache.set(key, url); return url; }
   const c = render(templateId, width, length, color, MAX_PX, MAX_PPM, pad, opts);

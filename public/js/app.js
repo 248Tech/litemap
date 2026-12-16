@@ -211,6 +211,7 @@ function normalize(input, i = state.features.length) {
     const tent = isTent(r.templateId) && !r.objectId ? cleanTent(r.tent) : null;
     if (tent) r.tent = tent; else delete r.tent;
     if (r.objectId || !isStage(r.templateId) || !STAGE_STAIR_OPTIONS.includes(r.stageStairs)) delete r.stageStairs;
+    if (r.objectId || !isStage(r.templateId) || typeof r.stageSkirt !== 'boolean') delete r.stageSkirt;
     p.name ||= tpl?.name || 'Object';
   } else if (kind === 'text') {
     p.text = String(p.text ?? 'Text').slice(0, 1000);
@@ -386,7 +387,12 @@ function sync3d() {
     .filter(canShow3d)
     .map((f) => {
       const r = f.properties.reference;
-      if (!isTent(r.templateId)) return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, model: r.templateId, paint: skinTint(r, f.properties.color), stageStairs: r.stageStairs };
+      if (!isTent(r.templateId)) {
+        return {
+          id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length,
+          model: r.templateId, paint: skinTint(r, f.properties.color), stageStairs: r.stageStairs, stageSkirt: r.stageSkirt,
+        };
+      }
       return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, tent: r.tent, color: skinTint(r, f.properties.color) || '#f6f6f3', ballast: state.showBallast };
     }));
 }
@@ -485,7 +491,7 @@ const skinCorners = (r, center = r.center, rotation = r.rotation) => imageCorner
 function skinSpec(r, color, center = r.center, rotation = r.rotation, opacity = 1) {
   // in 3D the tent roof / vehicle body is drawn by the 3D layer; the sprite keeps only the floor / shadow
   const opts = isTent(r.templateId) ? { tent: r.tent, floor: state.show3d }
-    : { floor: state.show3d && has3d(r.templateId, r.width, r.length), stageStairs: r.stageStairs };
+    : { floor: state.show3d && has3d(r.templateId, r.width, r.length), stageStairs: r.stageStairs, stageSkirt: r.stageSkirt };
   const url = skinUrl(r.templateId, r.width, r.shape === 'circle' ? r.width : r.length, skinTint(r, color), skinPad(r), opts);
   return url ? { url, coordinates: skinCorners(r, center, rotation), opacity, underlay: isSubfloor(r) } : null;
 }
@@ -1685,6 +1691,10 @@ function renderInspector() {
       ${isTent(r.templateId) && !img ? tentCard(r) : ''}
       ${isStage(r.templateId) && !img ? `<div class="field"><label for="i-stage-stairs">Rear stairs</label><select id="i-stage-stairs" ${ro}>
         ${STAGE_STAIR_OPTIONS.map((side) => `<option value="${side}" ${(r.stageStairs ?? 'right') === side ? 'selected' : ''}>${side[0].toUpperCase() + side.slice(1)}</option>`).join('')}
+      </select></div>
+      <div class="field"><label for="i-stage-skirt">Stage skirt</label><select id="i-stage-skirt" ${ro}>
+        <option value="true" ${r.stageSkirt !== false ? 'selected' : ''}>Black skirt</option>
+        <option value="false" ${r.stageSkirt === false ? 'selected' : ''}>No skirt</option>
       </select></div>` : ''}
       ${READONLY ? '' : `<div class="row-btns">
         ${r.shape === 'circle' ? '' : `<button type="button" class="btn sm" data-act="rot90">Rotate 90°</button>${img || grid ? '' : '<button type="button" class="btn sm" data-act="swap">Swap W/L</button>'}`}
@@ -1834,7 +1844,10 @@ function bindInspector() {
         const wasDefaultName = !p.name || REFERENCE_BY_ID[r.templateId]?.name === p.name;
         Object.assign(r, { templateId: tpl.id, shape: tpl.shape, width: tpl.width, length: tpl.length });
         if (!isTent(tpl.id)) delete r.tent;
-        if (!isStage(tpl.id)) delete r.stageStairs;
+        if (!isStage(tpl.id)) {
+          delete r.stageStairs;
+          delete r.stageSkirt;
+        }
         if (wasDefaultName) p.name = tpl.name;
       }, { rerender: true });
     } else if (t.id === 'i-blocks-per-leg') {
@@ -1843,6 +1856,8 @@ function bindInspector() {
       edit((f, p, r) => { (r.tent ||= {}).ballastPlates = t.value === 'true'; });
     } else if (t.id === 'i-stage-stairs') {
       edit((f, p, r) => { r.stageStairs = t.value; });
+    } else if (t.id === 'i-stage-skirt') {
+      edit((f, p, r) => { r.stageSkirt = t.value === 'true'; });
     } else if (t.id === 'i-cols' || t.id === 'i-rows') {
       edit((f, p, r) => {
         const grid = gridOf(r);

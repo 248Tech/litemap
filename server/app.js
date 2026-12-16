@@ -318,7 +318,7 @@ export async function createApp(cfg, deps = {}) {
       type: 'Feature',
       properties: {
         kind: 'reference', name: body.name,
-        reference: { templateId: body.templateId, shape: body.shape, width: body.width, length: body.length, rotation: body.rotation, clearance: body.clearance, center: body.center, stageStairs: body.stageStairs },
+        reference: { templateId: body.templateId, shape: body.shape, width: body.width, length: body.length, rotation: body.rotation, clearance: body.clearance, center: body.center, stageStairs: body.stageStairs, stageSkirt: body.stageSkirt },
       },
     });
   });

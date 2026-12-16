@@ -7,7 +7,7 @@
 import { FT, outward, lightness } from './tentspec.js';
 import {
   CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
-  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpans,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_TREAD_GAP, STAGE_SKIRT_COLOR, STAIR_FRAME_COLOR, stageStairSpans,
 } from './references.js';
 
 /** Hex colour scaled per channel by f (clamped), so f > 1 lightens without overflowing into the next channel. */
@@ -283,17 +283,63 @@ function stageSkirt(out, w, l, height) {
   }
 }
 
-function stage(w, l, { color, stageStairs, lip = 0.02, height = 1.22 }) {
+/** A rectangular tube pitched along a stair's side frame. */
+function stairTube(out, x, y0, z0, y1, z1, thickness) {
+  const dy = y1 - y0, dz = z1 - z0;
+  const length = Math.hypot(dy, dz);
+  const cos = dy / length, sin = dz / length;
+  const half = thickness / 2;
+  const faces = [];
+  box(faces, x - half, 0, -half, x + half, length, half, STAIR_FRAME_COLOR);
+  const rotate = ([px, y, z]) => [px, y0 + y * cos - z * sin, z0 + y * sin + z * cos];
+  for (const face of faces) out.push({ ...face, pts: face.pts.map(rotate), inside: rotate(face.inside) });
+}
+
+function stageSteps(out, left, right, rear, height) {
+  const run = STAGE_TREADS * STAGE_TREAD_DEPTH;
+  const riser = height / (STAGE_TREADS + 1);
+  for (let i = 0; i < STAGE_TREADS; i++) {
+    const y = rear + i * STAGE_TREAD_DEPTH;
+    const z = riser * (STAGE_TREADS - i);
+    box(out, left, y, z - 0.035, right, y + STAGE_TREAD_DEPTH - STAGE_TREAD_GAP, z, '#4e5056');
+  }
+  const bar = Math.min(0.035, (right - left) / 8);
+  for (const x of [left + bar / 2, right - bar / 2]) {
+    const start = rear + 0.04, end = rear + run - 0.04;
+    const upper = STAGE_TREADS * riser - 0.05, lower = 0.08;
+    stairTube(out, x, start, upper, end, lower, bar);
+    stairTube(out, x, start, 0.04, end, 0.04, bar);
+    for (const rail of [0.46, 0.94]) stairTube(out, x, start, upper + rail, end, lower + rail, bar);
+    for (const fraction of [0, 0.5, 1]) {
+      const y = start + (end - start) * fraction;
+      const z = upper + (lower - upper) * fraction;
+      box(out, x - bar / 2, y - bar / 2, 0.04, x + bar / 2, y + bar / 2, z + 0.94, STAIR_FRAME_COLOR);
+    }
+  }
+}
+
+function stageLegs(out, w, l, height) {
+  const inset = Math.min(0.13, w / 4, l / 4);
+  const half = Math.min(0.04, inset / 2);
+  const across = Math.min(20, Math.max(1, Math.ceil(w / (4 * FT))));
+  const along = Math.min(20, Math.max(1, Math.ceil(l / (8 * FT))));
+  for (let i = 0; i <= across; i++) {
+    const x = inset + (w - 2 * inset) * i / across;
+    for (let j = 0; j <= along; j++) {
+      const y = inset + (l - 2 * inset) * j / along;
+      box(out, x - half, y - half, 0, x + half, y + half, height, STAIR_FRAME_COLOR);
+    }
+  }
+}
+
+function stage(w, l, { color, stageStairs, stageSkirt: skirt = true, lip = 0.02, height = 1.22 }) {
   const o = [];
   const base = height - 0.07;
-  stageSkirt(o, w, l, base);
+  if (skirt) stageSkirt(o, w, l, base);
+  else stageLegs(o, w, l, base);
   box(o, -lip, -lip, base, w + lip, l + lip, height, color || '#7b5ea7');
   for (const [left, right] of stageStairSpans(w, stageStairs)) {
-    for (let i = 0; i < STAGE_TREADS; i++) {
-      const y = l + i * STAGE_TREAD_DEPTH;
-      const rise = height * (STAGE_TREADS - i) / (STAGE_TREADS + 1);
-      box(o, left, y, 0, right, l + (i + 1) * STAGE_TREAD_DEPTH, rise, '#4e5056');
-    }
+    stageSteps(o, left, right, l, height);
   }
   return o;
 }

@@ -150,10 +150,16 @@ export function normalizeFeature(input, index = 0) {
     if (center == null) bad('reference objects need reference.center or a Point geometry');
     center = lonLat(center, 'reference.center');
     props.reference = { templateId: tpl?.id ?? null, shape, width, length, rotation, clearance, center };
+    if ((r.stageStairs != null || r.stageSkirt != null) && (r.objectId || !isStage(tpl?.id))) {
+      bad('reference.stageStairs and reference.stageSkirt are only allowed on stage templates');
+    }
     if (r.stageStairs != null) {
-      if (r.objectId || !isStage(tpl?.id)) bad('reference.stageStairs is only allowed on stage templates');
       if (!STAGE_STAIR_OPTIONS.includes(r.stageStairs)) bad('reference.stageStairs must be left, right, or both');
       props.reference.stageStairs = r.stageStairs;
+    }
+    if (r.stageSkirt != null) {
+      if (typeof r.stageSkirt !== 'boolean') bad('reference.stageSkirt must be a boolean');
+      props.reference.stageSkirt = r.stageSkirt;
     }
     if (r.objectId != null) {
       if (typeof r.objectId !== 'string' || !/^[\w-]{6,32}$/.test(r.objectId)) bad('reference.objectId must be an uploaded object id');

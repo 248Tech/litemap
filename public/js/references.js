@@ -21,6 +21,8 @@ export const FIXED_STAGE = 'stage-16x24';
 export const STAGE_STAIR_OPTIONS = ['left', 'right', 'both'];
 export const STAGE_TREADS = 6;
 export const STAGE_TREAD_DEPTH = 0.28;
+export const STAGE_TREAD_GAP = 0.035;
+export const STAIR_FRAME_COLOR = '#232428';
 export const STAGE_SKIRT_COLOR = '#202126';
 
 export const isStage = (id) => id === FIXED_STAGE || id === MODULAR_STAGING;
