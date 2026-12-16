@@ -5,7 +5,10 @@
  * drawing dimensions and scale with the placed width/length.
  */
 import { FT, outward, lightness } from './tentspec.js';
-import { CHAIR_GROUP, CHAIR_SEAT, MODULAR_STAGING, REFERENCE_BY_ID, gridCount } from './references.js';
+import {
+  CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpan,
+} from './references.js';
 
 /** Hex colour scaled per channel by f (clamped), so f > 1 lightens without overflowing into the next channel. */
 const tone = (c, f) => {
@@ -264,11 +267,33 @@ function person(w, l) {
   return o;
 }
 
+/** Hang a pleated black skirt around the deck, from its underside to the ground. */
+function stageSkirt(out, w, l, height) {
+  const inside = [w / 2, l / 2, height / 2];
+  for (const [x, y, dx, dy, run] of [[0, 0, 1, 0, w], [w, 0, 0, 1, l], [0, l, 1, 0, w], [0, 0, 0, 1, l]]) {
+    const panels = Math.min(100, Math.max(1, Math.round(run / 0.26)));
+    for (let i = 0; i < panels; i++) {
+      const start = run * i / panels, end = run * (i + 1) / panels;
+      const fold = start + (end - start) * 0.84;
+      for (const [a, b, color] of [[start, fold, STAGE_SKIRT_COLOR], [fold, end, '#34353a']]) {
+        const x0 = x + dx * a, y0 = y + dy * a, x1 = x + dx * b, y1 = y + dy * b;
+        out.push({ pts: [[x0, y0, 0], [x1, y1, 0], [x1, y1, height], [x0, y0, height]], color, inside, alpha: 1 });
+      }
+    }
+  }
+}
+
 function stage(w, l, { color, lip = 0.02, height = 1.22 }) {
   const o = [];
   const base = height - 0.07;
-  box(o, 0, 0, 0, w, l, base, '#3a3f47');
+  stageSkirt(o, w, l, base);
   box(o, -lip, -lip, base, w + lip, l + lip, height, color || '#7b5ea7');
+  const [left, right] = stageStairSpan(w);
+  for (let i = 0; i < STAGE_TREADS; i++) {
+    const y = l + i * STAGE_TREAD_DEPTH;
+    const rise = height * (STAGE_TREADS - i) / (STAGE_TREADS + 1);
+    box(o, left, y, 0, right, l + (i + 1) * STAGE_TREAD_DEPTH, rise, '#4e5056');
+  }
   return o;
 }
 
@@ -284,7 +309,7 @@ const MODELS = {
   forklift, 'boom-lift': boomLift, 'dumpster-30yd': dumpster, 'generator-towable': generator,
   'portable-toilet': toilet, 'banquet-table-8': banquet, 'round-table-60': roundTable, person,
   [CHAIR_GROUP]: chairGroup,
-  'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
+  [FIXED_STAGE]: stage, 'dance-floor-20x20': danceFloor,
   [MODULAR_STAGING]: (w, l, { color }) => stage(w, l, { color, lip: 0, height: 4 * FT }),
 };
 

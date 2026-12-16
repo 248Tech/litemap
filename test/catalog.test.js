@@ -95,7 +95,21 @@ test('modular staging can be placed and resized to whole 4 × 8 ft decks', async
   assert.ok(Math.abs(width - 7.3152) < 1e-10);
   assert.ok(Math.abs(length - 4.8768) < 1e-10);
   const points = vehicleMesh(staging.id, width, length).flatMap(({ pts }) => pts);
-  assert.equal(Math.max(...points.map(([x]) => x)), width);
-  assert.equal(Math.max(...points.map(([, y]) => y)), length);
-  assert.equal(Math.max(...points.map(([, , z]) => z)), 1.2192);
+  const top = points.filter(([, , z]) => z === 1.2192);
+  assert.equal(Math.max(...top.map(([x]) => x)), width);
+  assert.equal(Math.max(...top.map(([, y]) => y)), length);
+});
+
+test('both stages have black skirting and six stair treads beyond the deck', () => {
+  for (const templateId of ['stage-16x24', 'modular-staging']) {
+    const width = 4.8768, length = 7.3152;
+    const faces = vehicleMesh(templateId, width, length);
+    const stairTreads = faces.filter(({ pts }) =>
+      pts.every(([, y, z]) => y >= length && z === pts[0][2] && z > 0) &&
+      pts.some(([, y]) => y > length + 0.02));
+    assert.equal(stairTreads.length, 6);
+    assert.equal(new Set(stairTreads.map(({ pts }) => pts[0][2])).size, 6);
+    assert.ok(Math.abs(Math.max(...stairTreads.flatMap(({ pts }) => pts.map(([, y]) => y))) - length - 1.68) < 1e-9);
+    assert.ok(faces.some(({ color, pts }) => color === '#202126' && pts.some(([, , z]) => z === 0)));
+  }
 });

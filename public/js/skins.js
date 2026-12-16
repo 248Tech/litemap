@@ -7,7 +7,10 @@
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
 import { has3d } from './vehicle3d.js';
-import { BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, MODULAR_STAGING, REFERENCE_BY_ID, gridCount } from './references.js';
+import {
+  BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
+  STAGE_TREADS, STAGE_TREAD_DEPTH, STAGE_SKIRT_COLOR, stageStairSpan,
+} from './references.js';
 import { FT, resolveTent, roofFaces, wallBays, legs, ballastLayout, outward, lightness, SIDES } from './tentspec.js';
 
 const MAX_PX = 1024;
@@ -196,7 +199,10 @@ function tentBallast(g, w, l, t) {
   }
 }
 
-function stage(g, w, l, { color, steps = true }) {
+/** Padding around a stage skin so its stairs can extend beyond the deck. */
+export const stageSkinPad = (id) => id === FIXED_STAGE || id === MODULAR_STAGING ? STAGE_TREADS * STAGE_TREAD_DEPTH + 0.03 : 0;
+
+function stage(g, w, l, { color }) {
   const deck = color || '#2f3034';
   g.fillStyle = deck; g.fillRect(0, 0, w, l);
   noise(g, 10, 3);
@@ -205,10 +211,17 @@ function stage(g, w, l, { color, steps = true }) {
   if (g.canvas.width * across / w >= 3) for (let x = across; x < w - 0.01; x += across) line(g, x, 0, x, l);
   if (g.canvas.height * along / l >= 3) for (let y = along; y < l - 0.01; y += along) line(g, 0, y, w, y);
   g.fillStyle = shade(deck, 1.5); g.fillRect(0, 0, w, 0.08); // lit front edge
-  g.strokeStyle = shade(deck, 0.45); g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
-  // steps at the back corner
-  g.fillStyle = shade(deck, 1.25);
-  if (steps) for (let i = 0; i < 3; i++) g.fillRect(w - 1.3, l - 0.3 * (i + 1), 1.2, 0.02);
+  g.strokeStyle = STAGE_SKIRT_COLOR; g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
+  const [left, right] = stageStairSpan(w);
+  const run = STAGE_TREADS * STAGE_TREAD_DEPTH;
+  g.fillStyle = '#4e5056';
+  g.fillRect(left, l, right - left, run);
+  g.lineWidth = 0.025;
+  g.strokeRect(left, l, right - left, run);
+  for (let i = 1; i < STAGE_TREADS; i++) {
+    const y = l + i * STAGE_TREAD_DEPTH;
+    line(g, left, y, right, y);
+  }
 }
 
 function danceFloor(g, w, l, { color }) {
@@ -655,8 +668,7 @@ function chairGroup(g, w, l, { color = null }) {
 
 /* ---------------------------------------------------------------- registry */
 const DRAW = {
-  'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
-  [MODULAR_STAGING]: (g, w, l, { color }) => stage(g, w, l, { color, steps: false }),
+  [FIXED_STAGE]: stage, [MODULAR_STAGING]: stage, 'dance-floor-20x20': danceFloor,
   [BLACK_SUBFLOOR]: subfloor, [CHAIR_GROUP]: chairGroup,
   car, pickup, 'box-truck-26': boxTruck, 'semi-53': semi, 'trailer-53': trailer,
   'container-20': (g, w, l, o) => container(g, w, l, o, '#a6452c'),
@@ -722,7 +734,7 @@ export function skinThumb(tpl, px = 72) {
   if (!drawerFor(tpl.id)) return null;
   if (thumbs.has(tpl.id)) return thumbs.get(tpl.id);
   const w = tpl.width, l = tpl.shape === 'circle' ? tpl.width : tpl.length;
-  const c = render(tpl.id, w, l, null, px * 2, 400);
+  const c = render(tpl.id, w, l, null, px * 2, 400, stageSkinPad(tpl.id));
   let out = c;
   if (c && c.height > c.width * 1.3) {
     out = document.createElement('canvas');

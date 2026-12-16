@@ -17,6 +17,17 @@ export const CHAIR_GROUP = 'chair-group';
 export const CHAIR_SEAT = { width: 0.46, length: 0.48 };
 export const BLACK_SUBFLOOR = 'black-subfloor-4x4';
 export const MODULAR_STAGING = 'modular-staging';
+export const FIXED_STAGE = 'stage-16x24';
+export const STAGE_TREADS = 6;
+export const STAGE_TREAD_DEPTH = 0.28;
+export const STAGE_SKIRT_COLOR = '#202126';
+
+/** Rear-right stairs in the same local frame as the deck. */
+export function stageStairSpan(width) {
+  const stairWidth = Math.min(width, 0.9144);
+  const right = Math.max(stairWidth, width - 0.15);
+  return [right - stairWidth, right];
+}
 
 const CHAIR_SPACING = { across: 0.6096, along: 0.9144, item: 'chair', acrossLabel: 'Chairs per row' }; // 2 ft by 3 ft
 const TILE_SIZE = { across: 1.2192, along: 1.2192, item: 'tile', acrossLabel: 'Tiles across' }; // 4 ft by 4 ft
@@ -54,7 +65,7 @@ export const REFERENCE_OBJECTS = [
   ...FRAME_TENTS.map(([w, l]) => tent(w, l)),
   ...CLEARSPANS.map(([w, l]) => tent(w, l)),
   ...METRIC.map(([w, l]) => tentM(w, l)),
-  { id: 'stage-16x24', category: T, name: 'Stage 16×24 ft', shape: 'rect', width: ft(16), length: ft(24), color: '#bf5af2' },
+  { id: FIXED_STAGE, category: T, name: 'Stage 16×24 ft', shape: 'rect', width: ft(16), length: ft(24), color: '#bf5af2' },
   { id: MODULAR_STAGING, category: T, name: 'Modular staging · 4×8 ft decks', shape: 'rect', width: STAGE_DECK.across * 4, length: STAGE_DECK.along * 3, color: '#bf5af2', grid: STAGE_DECK },
   { id: 'dance-floor-20x20', category: T, name: 'Dance floor 20×20 ft', shape: 'rect', width: ft(20), length: ft(20), color: '#bf5af2' },
   { id: BLACK_SUBFLOOR, category: T, name: 'Black subfloor · 4×4 ft tiles', shape: 'rect', width: TILE_SIZE.across, length: TILE_SIZE.along, color: '#24262a', grid: TILE_SIZE },

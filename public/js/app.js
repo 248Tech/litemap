@@ -8,7 +8,7 @@ import {
   addReferenceObjects, gridCount, maxGridCount, snapGridDimensions,
 } from './references.js';
 import { openObjectDialog, objectThumb } from './object-upload.js';
-import { skinUrl, skinThumb, hasSkin, ballastPad } from './skins.js';
+import { skinUrl, skinThumb, hasSkin, ballastPad, stageSkinPad } from './skins.js';
 import { isTent, cleanTent, resolveTent } from './tentspec.js';
 import { tentLayer } from './tent3d.js';
 import { has3d } from './vehicle3d.js';
@@ -476,8 +476,8 @@ const gridOf = (r) => r.objectId ? null : REFERENCE_BY_ID[r.templateId]?.grid;
 const isSubfloor = (r) => !r.objectId && r.templateId === BLACK_SUBFLOOR;
 /** Tint only when the user picked a colour other than the catalog default. */
 const skinTint = (r, color) => (color && color !== REFERENCE_BY_ID[r.templateId]?.color && color !== DEFAULT_COLORS.reference ? color : null);
-/** Tents carry ballast plates outside the wall line, so their skin image is padded on every side. */
-const skinPad = (r) => (state.showBallast ? ballastPad(r.templateId) : 0);
+/** Stage stairs and tent ballast extend beyond the measured footprint. */
+const skinPad = (r) => stageSkinPad(r.templateId) || (state.showBallast ? ballastPad(r.templateId) : 0);
 const skinCorners = (r, center = r.center, rotation = r.rotation) => imageCorners(geo.openRing(geo.footprintRing({
   center, shape: 'rect', width: r.width + 2 * skinPad(r), length: (r.shape === 'circle' ? r.width : r.length) + 2 * skinPad(r), rotation,
 })));
@@ -590,7 +590,7 @@ function renderFeature(f) {
     else if (skinned(r)) {
       // Grid skins must redraw at each whole-cell size to keep details to scale.
       const prev = objImages.get(imgId);
-      const spec = drag?.fid === f.id && drag.type === 'resize' && prev && !gridOf(r)
+      const spec = drag?.fid === f.id && drag.type === 'resize' && prev && !gridOf(r) && !stageSkinPad(r.templateId)
         ? { ...prev, coordinates: skinCorners(r) }
         : skinSpec(r, c);
       if (spec) putObjImage(imgId, spec); else removeObjImage(imgId);
