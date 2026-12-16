@@ -7,7 +7,7 @@
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
 import { has3d } from './vehicle3d.js';
-import { BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, REFERENCE_BY_ID, gridCount } from './references.js';
+import { BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, MODULAR_STAGING, REFERENCE_BY_ID, gridCount } from './references.js';
 import { FT, resolveTent, roofFaces, wallBays, legs, ballastLayout, outward, lightness, SIDES } from './tentspec.js';
 
 const MAX_PX = 1024;
@@ -196,18 +196,19 @@ function tentBallast(g, w, l, t) {
   }
 }
 
-function stage(g, w, l, { color }) {
+function stage(g, w, l, { color, steps = true }) {
   const deck = color || '#2f3034';
   g.fillStyle = deck; g.fillRect(0, 0, w, l);
   noise(g, 10, 3);
   g.strokeStyle = shade(deck, 0.6); g.lineWidth = 0.025;
-  for (let x = 4 * FT; x < w - 0.01; x += 4 * FT) line(g, x, 0, x, l);
-  for (let y = 8 * FT; y < l - 0.01; y += 8 * FT) line(g, 0, y, w, y);
+  const { across, along } = REFERENCE_BY_ID[MODULAR_STAGING].grid;
+  if (g.canvas.width * across / w >= 3) for (let x = across; x < w - 0.01; x += across) line(g, x, 0, x, l);
+  if (g.canvas.height * along / l >= 3) for (let y = along; y < l - 0.01; y += along) line(g, 0, y, w, y);
   g.fillStyle = shade(deck, 1.5); g.fillRect(0, 0, w, 0.08); // lit front edge
   g.strokeStyle = shade(deck, 0.45); g.lineWidth = 0.08; g.strokeRect(0.04, 0.04, w - 0.08, l - 0.08);
   // steps at the back corner
   g.fillStyle = shade(deck, 1.25);
-  for (let i = 0; i < 3; i++) g.fillRect(w - 1.3, l - 0.3 * (i + 1), 1.2, 0.02);
+  if (steps) for (let i = 0; i < 3; i++) g.fillRect(w - 1.3, l - 0.3 * (i + 1), 1.2, 0.02);
 }
 
 function danceFloor(g, w, l, { color }) {
@@ -655,6 +656,7 @@ function chairGroup(g, w, l, { color = null }) {
 /* ---------------------------------------------------------------- registry */
 const DRAW = {
   'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
+  [MODULAR_STAGING]: (g, w, l, { color }) => stage(g, w, l, { color, steps: false }),
   [BLACK_SUBFLOOR]: subfloor, [CHAIR_GROUP]: chairGroup,
   car, pickup, 'box-truck-26': boxTruck, 'semi-53': semi, 'trailer-53': trailer,
   'container-20': (g, w, l, o) => container(g, w, l, o, '#a6452c'),

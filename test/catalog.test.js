@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../server/config.js';
 import { createApp } from '../server/app.js';
+import { vehicleMesh } from '../public/js/vehicle3d.js';
 
 let server, base, dir;
 before(async () => {
@@ -79,4 +80,22 @@ test('saved grid equipment expands in whole units and reloads as one object per 
   assert.ok(Math.abs(chairLength - 2.7432) < 1e-10);
   assert.ok(Math.abs(floorWidth - 12.192) < 1e-10);
   assert.ok(Math.abs(floorLength - 7.3152) < 1e-10);
+});
+
+test('modular staging can be placed and resized to whole 4 × 8 ft decks', async () => {
+  const { body } = await call('GET', '/api/v1/reference-objects');
+  const staging = body.items.find((item) => item.id === 'modular-staging');
+  assert.ok(staging, 'modular staging is available in the object catalog');
+  const site = await call('POST', '/api/v1/sites', { name: 'Staging', features: [{
+    type: 'Feature', geometry: { type: 'Point', coordinates: [-83, 42.5] },
+    properties: { reference: { templateId: staging.id, width: 7.3, length: 4.9 } },
+  }] });
+  assert.equal(site.status, 201);
+  const { width, length } = site.body.features.features[0].properties.reference;
+  assert.ok(Math.abs(width - 7.3152) < 1e-10);
+  assert.ok(Math.abs(length - 4.8768) < 1e-10);
+  const points = vehicleMesh(staging.id, width, length).flatMap(({ pts }) => pts);
+  assert.equal(Math.max(...points.map(([x]) => x)), width);
+  assert.equal(Math.max(...points.map(([, y]) => y)), length);
+  assert.equal(Math.max(...points.map(([, , z]) => z)), 1.2192);
 });

@@ -4,8 +4,8 @@
  * x across, y front -> back (0 = front), z up. Parts follow the manufacturer
  * drawing dimensions and scale with the placed width/length.
  */
-import { outward, lightness } from './tentspec.js';
-import { CHAIR_GROUP, CHAIR_SEAT, REFERENCE_BY_ID, gridCount } from './references.js';
+import { FT, outward, lightness } from './tentspec.js';
+import { CHAIR_GROUP, CHAIR_SEAT, MODULAR_STAGING, REFERENCE_BY_ID, gridCount } from './references.js';
 
 /** Hex colour scaled per channel by f (clamped), so f > 1 lightens without overflowing into the next channel. */
 const tone = (c, f) => {
@@ -264,10 +264,11 @@ function person(w, l) {
   return o;
 }
 
-function stage(w, l, { color }) {
+function stage(w, l, { color, lip = 0.02, height = 1.22 }) {
   const o = [];
-  box(o, 0, 0, 0, w, l, 1.15, '#3a3f47');
-  box(o, -0.02, -0.02, 1.15, w + 0.02, l + 0.02, 1.22, color || '#7b5ea7');
+  const base = height - 0.07;
+  box(o, 0, 0, 0, w, l, base, '#3a3f47');
+  box(o, -lip, -lip, base, w + lip, l + lip, height, color || '#7b5ea7');
   return o;
 }
 
@@ -284,6 +285,7 @@ const MODELS = {
   'portable-toilet': toilet, 'banquet-table-8': banquet, 'round-table-60': roundTable, person,
   [CHAIR_GROUP]: chairGroup,
   'stage-16x24': stage, 'dance-floor-20x20': danceFloor,
+  [MODULAR_STAGING]: (w, l, { color }) => stage(w, l, { color, lip: 0, height: 4 * FT }),
 };
 
 /** Very large seating layouts retain their plan skin to bound mesh and picking costs. */

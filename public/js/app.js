@@ -1672,7 +1672,7 @@ function renderInspector() {
         <select id="i-tpl" ${ro}>${REFERENCE_CATEGORIES.map((cat) => `<optgroup label="${esc(cat)}">${REFERENCE_OBJECTS.filter((o) => o.category === cat).map((o) => `<option value="${o.id}" ${o.id === r.templateId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</optgroup>`).join('')}</select></div>`;
     body += `
       ${grid ? `
-        <div class="field"><label for="i-cols">${isSubfloor(r) ? 'Tiles across' : 'Chairs per row'}</label><input type="number" class="input" id="i-cols" min="1" max="${maxGridCount(grid.across)}" step="1" value="${gridCount(r.width, grid.across)}" ${ro}></div>
+        <div class="field"><label for="i-cols">${esc(grid.acrossLabel)}</label><input type="number" class="input" id="i-cols" min="1" max="${maxGridCount(grid.across)}" step="1" value="${gridCount(r.width, grid.across)}" ${ro}></div>
         <div class="field"><label for="i-rows">Rows</label><input type="number" class="input" id="i-rows" min="1" max="${maxGridCount(grid.along)}" step="1" value="${gridCount(r.length, grid.along)}" ${ro}></div>` : `
         <div class="field"><label>${r.shape === 'circle' ? 'Diameter' : 'Width'}</label><div class="row"><input type="number" class="input" id="i-w" step="0.5" min="0.1" value="${val(r.width)}" ${ro}><span class="unit">${u}</span></div></div>
         ${r.shape === 'circle' ? '' : `<div class="field"><label>Length</label><div class="row"><input type="number" class="input" id="i-l" step="0.5" min="0.1" value="${val(r.length)}" ${ro}><span class="unit">${u}</span></div></div>`}`}
@@ -1747,9 +1747,8 @@ function metricsHtml(f) {
     const r = p.reference;
     const grid = gridOf(r);
     const count = grid ? gridCount(r.width, grid.across) * gridCount(r.length, grid.along) : 0;
-    const item = isSubfloor(r) ? 'tile' : 'chair';
     const outer = r.clearance > 0 ? geo.ringArea(geo.footprintRing(r)) : null;
-    return `${grid ? `<div class="stat wide"><b>${count.toLocaleString()} ${item}${count === 1 ? '' : 's'}</b><span>${esc(geo.fmtDims(r.width, r.length, state.units, 'rect'))}</span></div>` : ''}
+    return `${grid ? `<div class="stat wide"><b>${count.toLocaleString()} ${esc(grid.item)}${count === 1 ? '' : 's'}</b><span>${esc(geo.fmtDims(r.width, r.length, state.units, 'rect'))}</span></div>` : ''}
       <div class="stat"><b>${esc(fmtA(m.areaM2).split(' · ')[0])}</b><span>Footprint</span></div>
       <div class="stat"><b>${outer ? esc(fmtA(outer).split(' · ')[0]) : '—'}</b><span>With clearance</span></div>`;
   }

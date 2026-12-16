@@ -16,9 +16,11 @@ const C = 'Custom';
 export const CHAIR_GROUP = 'chair-group';
 export const CHAIR_SEAT = { width: 0.46, length: 0.48 };
 export const BLACK_SUBFLOOR = 'black-subfloor-4x4';
+export const MODULAR_STAGING = 'modular-staging';
 
-const CHAIR_SPACING = { across: 0.6096, along: 0.9144 }; // 2 ft per chair, 3 ft per row
-const TILE_SIZE = { across: 1.2192, along: 1.2192 }; // exactly 4 ft
+const CHAIR_SPACING = { across: 0.6096, along: 0.9144, item: 'chair', acrossLabel: 'Chairs per row' }; // 2 ft by 3 ft
+const TILE_SIZE = { across: 1.2192, along: 1.2192, item: 'tile', acrossLabel: 'Tiles across' }; // 4 ft by 4 ft
+const STAGE_DECK = { across: 1.2192, along: 2.4384, item: 'deck', acrossLabel: 'Decks across' }; // 4 ft by 8 ft
 
 // Match the site API's existing 10 km dimension limit, rounding to whole cells.
 export const maxGridCount = (step) => Math.floor(10000 / step);
@@ -53,6 +55,7 @@ export const REFERENCE_OBJECTS = [
   ...CLEARSPANS.map(([w, l]) => tent(w, l)),
   ...METRIC.map(([w, l]) => tentM(w, l)),
   { id: 'stage-16x24', category: T, name: 'Stage 16×24 ft', shape: 'rect', width: ft(16), length: ft(24), color: '#bf5af2' },
+  { id: MODULAR_STAGING, category: T, name: 'Modular staging · 4×8 ft decks', shape: 'rect', width: STAGE_DECK.across * 4, length: STAGE_DECK.along * 3, color: '#bf5af2', grid: STAGE_DECK },
   { id: 'dance-floor-20x20', category: T, name: 'Dance floor 20×20 ft', shape: 'rect', width: ft(20), length: ft(20), color: '#bf5af2' },
   { id: BLACK_SUBFLOOR, category: T, name: 'Black subfloor · 4×4 ft tiles', shape: 'rect', width: TILE_SIZE.across, length: TILE_SIZE.along, color: '#24262a', grid: TILE_SIZE },
 
