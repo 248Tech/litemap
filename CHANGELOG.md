@@ -4,11 +4,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
 ### Added
+- Dance floor sizing from guest count and clear space, alternate layouts, four finishes, checkerboards and an optional silver ramp. Installed dimensions include the 6-inch ramp on each side.
+- Chair groups, expandable black subfloor and modular staging with selectable rear stairs and skirting.
+- One or two ballast blocks per tent leg, optional plates, and an address overlay in 3D.
+- Per-object titles and visibility, a New site action and an optional Mapbox proxy.
 - **AI Imagine** tool (<kbd>G</kbd>): choose 1×1 to 4×4 map tiles, enter a prompt, and an AI (OpenAI `gpt-image-1`) redraws that area in place of what's there. The result is a to-scale object you can fade, move, delete and save with the site. New `POST /api/v1/imagine`; needs `OPENAI_API_KEY` on the server (off otherwise, and not in the online demo).
 - **Avant 630 loader** in Vehicles & equipment, with a top-down skin drawn to the manufacturer's dimensions (100.3 in long, 50.8 in wide on wide tyres; axle positions, boom and canopy to scale).
 - 3D models for the Avant 630 and 17 more catalog objects (cars, pickups, box trucks, tractor-trailers, containers, forklifts, boom lifts, dumpsters, generators, restrooms, banquet and round tables, people, stages and dance floors). They stand up on the map when **3D** is on, with the flat sprite reduced to a ground shadow.
 - **3D city** map type (Mapbox Standard): detailed 3D buildings, landmarks and trees with proper lighting. Picking it turns 3D on and tilts the map, and tents and equipment stand in the scene.
+
+### Changed
+- Grouped placement tools under Add, simplified navigation through Items and reduced repeated 3D mesh builds.
+- Updated plan and 3D graphics and expanded the OpenAPI schemas for equipment options.
+
+### Fixed
+- Aligned 3D objects with their footprints and improved selection of overlapping tents.
+- Protected unsaved edits, hardened request validation and improved recovery from failed or overlapping writes.
 
 ## [1.3.1] - 2026-11-11
 
@@ -81,7 +95,8 @@ First public release.
 - Saved sites showing their last-saved date; GeoJSON and CSV export; static satellite snapshots.
 - Zero runtime dependencies, Node ≥ 22.9, Dockerfile included.
 
-[Unreleased]: https://github.com/248Tech/litemap/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/248Tech/litemap/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/248Tech/litemap/releases/tag/v1.4.0
 [1.3.1]: https://github.com/248Tech/litemap/releases/tag/v1.3.1
 [1.3.0]: https://github.com/248Tech/litemap/releases/tag/v1.3.0
 [1.1.0]: https://github.com/248Tech/litemap/releases/tag/v1.1.0

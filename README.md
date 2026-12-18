@@ -4,9 +4,10 @@
 
 # LiteMap
 
-**Measure any site from satellite imagery, without a site visit.**
+**Plan an event on a satellite map and see what fits.**
 
-Distances, areas, to-scale tents and vehicles, *will it fit?* and *how many fit?*, all in a self-hosted web app<br>with an OpenAPI 3.1 REST API and an embeddable map. Zero dependencies, no build step.
+Measure the site, arrange equipment at scale, and inspect the layout in 3D.<br>
+Run LiteMap on your own server, embed it in another app, or use the REST API.
 
 [![Release](https://img.shields.io/github/v/release/248Tech/litemap?color=0a84ff)](https://github.com/248Tech/litemap/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30d158)](LICENSE)
@@ -22,26 +23,30 @@ Distances, areas, to-scale tents and vehicles, *will it fit?* and *how many fit?
 
 ---
 
-## Why LiteMap
+## Plan a 150-guest reception
 
-Quoting a job usually means driving out with a measuring wheel. LiteMap lets you do the first pass at your desk. Look the site up, outline the usable ground, drop the actual equipment on it at true scale, and get an answer such as "a 40×80 with 5 ft clearance fits, and the largest that fits is 60×120". Then share a link, export GeoJSON or CSV, or let your CRM pull the numbers through the API.
+[Open the demo](https://248tech.github.io/litemap/app/) and try a layout. The demo saves sites in your browser. A [self-hosted instance](#quick-start) adds shared storage, uploads and the REST API.
 
-- **Accurate math.** Vincenty ellipsoidal distances (under 1 mm error) and ellipsoid-scaled areas. One geodesy module runs in both the browser and the API, so their numbers always match.
-- **The newest imagery you can get.** Overlay Esri, Esri Wayback, USDA NAIP, 3-inch county aerials, NASA GIBS, or the SkyFi commercial archive, and see the **capture date** of each at the map center.
-- **Your own objects.** Upload a photo or drawing. LiteMap cuts the object out in the browser with an on-device AI model, then scales it to its real size.
-- **Built to integrate.** A documented REST API, a Swagger UI, a `postMessage` iframe API, and API-key auth.
-- **Tiny and self-hosted.** About 330 KB of readable, unminified source, Node ≥ 22.9, and no `npm install`. Your data stays on your server as a JSON file.
+1. **Measure the usable space.** Search for an address. Choose **Add → Area** and trace the lawn, keeping trees and access routes outside the outline. Press **Enter** to close it.
+2. **Check the tent.** Choose **Add → Object**, place a tent, set its clearance and run **Will it fit?** Open the tent builder to adjust the roof, bays and walls. Choose one or two ballast blocks per leg and whether to include plates.
+3. **Size the dance floor.** Under **Stages & floors**, open **Dance floor sizer**. With 150 guests, 40% dancing and 5 sq ft per dancer, the target is 300 sq ft. With no space limits, LiteMap recommends 20 panels in a 16 × 20 ft layout. The optional silver ramp brings the installed size to **17 × 21 ft**.
+4. **Add seating and a stage.** Place a chair group and adjust rows and seats across. Resize modular staging in 4 × 8 ft decks, choose left, right or both rear stairs, and switch the black skirt on or off. Black subfloor expands in 4 × 4 ft tiles.
+5. **Review and share.** Use **Items** to select overlapping objects. Turn on **3D objects** and use **Address** for location context. Save the site or export the plan for review.
+
+Use the map for preliminary estimates. Verify clearances, surface conditions and dimensions on site before installation.
+
+[What's new in 1.4.0](CHANGELOG.md#140---2026-12-18) · [Using the app](#using-the-app) · [Configuration](#configuration) · [Security and privacy](#security-and-privacy)
 
 ## Features
 
 | | |
 | --- | --- |
 | **Measure** | Distances with per-segment and running totals. Areas in ft² and acres or m² and ha, with perimeter. Vertex snapping, Alt-click to delete a vertex, and full undo. |
-| **Dance floor sizer** | In **Add → Object → Stages & floors**, open **Dance floor sizer**. Enter guests, expected participation and optional clear dimensions in feet. Choose a layout and finishes, then click the map to place it. Select the floor to change panel counts or reopen the sizer. Existing parquet floors convert only when you apply a recommendation. The optional silver ramp adds 6 inches on each side to the installed footprint and leaves panel counts and danceable area unchanged for a given layout. Uses [dance-floor-sizer](https://github.com/248Tech/dance-floor-sizer/tree/4b96f04) with 4 × 4 ft panels. |
+| **Dance floor sizer** | [Guest-based sizing](https://github.com/248Tech/dance-floor-sizer/tree/4b96f04), clear-space limits, capacity warnings and narrower layouts. Choose black, white, cherry or birch panels in solid or checkerboard patterns. A 6-inch silver ramp is optional on all four edges. |
 | **To-scale objects** | Frame and structure tents from 10×10 to 100×200 ft, stages, dance floors, cars, trucks, 53′ trailers, containers, lifts, dumpsters, generators, parking stalls, restrooms, tables, sports courts and fields, plus custom rectangles and circles. Set the **clearance** for stakes, guy lines and egress. |
 | **Top-down skins** | Every catalog object is drawn as a to-scale top-down model: tent roofs with bays and legs, vehicles, containers, tables with chairs, and courts with regulation lines. Skins follow rotation and resizing and take the object's colour. Toggle **Skins** off for flat footprints. The catalog carries 90 stock tents: frame and canopy tents from 10×10 to 40×160 ft, clearspans from 50×50 to 120×300 ft, and metric clearspans from 10×10 to 40×100 m. |
-| **3D tent builder** | **Build a tent…** (Object tool, Tents section) designs a tent in an orbitable 3D preview: any width and length, pyramid, hip or gable roof, leg and peak heights, bay spacing, sidewalls per side (open, solid, windows or clear) and fabric colour, with footprint, roof fabric, sidewall length, legs, ballast blocks and interior volume worked out as you go. Placed tents reopen in the builder from the inspector. Switch on **3D** to stand every tent up on the tilted map. |
-| **Site fit** | **Will it fit?** finds the position and rotation with the most margin. **Largest fit** finds the biggest size that still fits. **How many fit?** packs a grid aligned to the area's edges and draws the layout. |
+| **3D tent builder** | **Build a tent…** (Object tool, Tents section) designs a tent in an orbitable 3D preview: any width and length, pyramid, hip or gable roof, leg and peak heights, bay spacing, sidewalls per side (open, solid, windows or clear) and fabric colour, with footprint, roof fabric, sidewall length, legs, ballast blocks and interior volume worked out as you go. Placed tents reopen in the builder from the inspector. Switch on **3D objects** to stand every tent up on the tilted map. |
+| **Site fit** | **Will it fit?** finds the position and rotation with the most margin. **Largest fit** applies to non-grid objects and finds the biggest size that still fits. **How many fit?** packs a grid aligned to the area's edges and draws the layout. |
 | **Upload objects** | Drop, paste, or choose an image. LiteMap cuts the object out (AI for photos, colour keying for plain backgrounds) and crops it. Click an object to choose it, or drag a box. Set a known width or length, or stretch the image to exact dimensions. |
 | **Imagery** | Find the newest imagery at the map center. Sources include Esri World Imagery and Wayback, NAIP, county 3-inch aerials, NASA GIBS (HLS Sentinel-2 and Landsat, VIIRS), SkyFi archive search, and custom XYZ or ArcGIS layers. **Enhance** sharpens tiles or upscales them with AI. |
 | **Annotate** | Pins, multi-line text boxes, freehand drawing, colours, notes, and labels you can switch off globally or per object. **Show measurements** pins side lengths on any shape or object. |
@@ -82,7 +87,7 @@ cp .env.example .env      # then put your Mapbox token in .env: MAPBOX_TOKEN=pk.
 npm start                 # → http://localhost:8787
 ```
 
-There's nothing to install: no dependencies, no build. Run `npm test` for the geodesy and API test suite.
+Open [localhost:8787](http://localhost:8787). LiteMap has no npm dependencies or build step. Run `npm test` to check calculations, objects, storage and the API.
 
 Or download the [latest release](https://github.com/248Tech/litemap/releases/latest), unzip it, and run the same `cp` and `npm start` steps.
 
@@ -114,11 +119,13 @@ Keep `DATA_DIR` on persistent storage.
 
 ### Mapbox token
 
-The browser gets the token from `GET /api/v1/map/config` and uses it for satellite tiles and search. The server uses the same token for `/geocode`, `/snapshot` and site address lookups. If you add **URL restrictions** to the token, include every origin that serves LiteMap, and set `MAPBOX_SERVER_TOKEN` to an unrestricted token: server-side calls send no browser Referer, so a URL-restricted token can fail for them.
+By default, the browser gets the token from `GET /api/v1/map/config` and uses it for satellite tiles and search. The server uses the same token for `/geocode`, `/snapshot` and site address lookups. If you add **URL restrictions** to the token, include every origin that serves LiteMap, and set `MAPBOX_SERVER_TOKEN` to an unrestricted token: server-side calls send no browser Referer, so a URL-restricted token can fail for them.
 
 ---
 
 ## Using the app
+
+Open **Add** to choose a tool, or use the keyboard shortcuts below. **Items** lists the objects and measurements on the site. Select an item to change its title, visibility or dimensions.
 
 | Tool | Key | Notes |
 | --- | --- | --- |
@@ -137,7 +144,9 @@ New points snap to existing vertices within 10 px. Hold **Alt** to place a point
 
 **Reference objects** resize from the corner handles (**Shift** keeps proportions) and rotate with the ↻ handle (**Shift** snaps to 15°). You can also type exact width, length, scale %, rotation and **clearance**.
 
-**Site fit** (select an object, with an area drawn):
+Grid objects snap to whole units. Select a modular dance floor to adjust its panel counts or edging directly. Reopen the sizer to recalculate from guest count and available space. Existing parquet floors stay unchanged until you apply a recommendation.
+
+**Site fit** is available when you select an object and have an area drawn.
 
 - **Will it fit?** places the object, plus its clearance, where it has the most margin and reports the tightest gap.
 - **Largest fit** finds the biggest uniform scale that still fits, for example "the biggest tent this lot takes is 60×121 ft".
@@ -159,7 +168,7 @@ Saved objects appear under **My objects** in the catalog and can be reused on an
 Open **/modeler** (menu **⋯ → 3D Modeler**, or the **3D Modeler** button in the Tents list) for a full-page 3D workspace. It has the same controls as the tent builder: size, roof, leg and peak heights, bays, sidewalls and fabric. It adds a **Ballast** switch (a steel plate with two concrete blocks at every leg), the quantities for a quote, and an export pipeline:
 
 1. **Save to LiteMap** stores the model as an editable recipe in your library (`data/models.json`).
-2. **Place on map** opens the map with the model armed for placement. It is an ordinary tent on the site (size, `reference.tent` and colour), so it stays to scale, works with *Will it fit?* and *How many fit?*, and stands up in 3D when the **3D** switch is on. Saved models also appear under **My models** in the catalog.
+2. **Place on map** opens the map with the model armed for placement. It is an ordinary tent on the site (size, `reference.tent` and colour), so it stays to scale, works with *Will it fit?* and *How many fit?*, and stands up in 3D when the **3D objects** switch is on. Saved models also appear under **My models** in the catalog.
 3. **Download .glb** writes a glTF 2.0 binary for Blender, three.js, Windows 3D Viewer and similar tools (metres, +Y up, ground at y = 0, footprint centred, front toward +Z; clear walls and window panes are blended). The recipe is embedded in the file, so **Import…** can bring it back for editing. **Download model file** gives the same recipe as `.litemap-model.json`, which is also what you POST to `/api/v1/models`.
 
 Ballast is a map-wide display switch (**Ballast** next to **Skins**); a model's own ballast setting applies to its .glb and to the Modeler preview.
@@ -314,6 +323,7 @@ Passing `origin=` pins both the `postMessage` target and the accepted sender. Se
 | Variable | Default | Description |
 | --- | --- | --- |
 | `MAPBOX_TOKEN` | | Public Mapbox token (required) |
+| `MAPBOX_PROXY` | off | Set to `1` to route map resources and search through the server and keep the Mapbox token out of the browser. |
 | `MAPBOX_SERVER_TOKEN` | `MAPBOX_TOKEN` | Token for server-side geocoding and static images |
 | `LITEMAP_AUTO_ADDRESS` | `1` | Look up each site's street address from its location on save (Mapbox reverse geocoding). `0` turns it off; typed addresses always work |
 | `SKYFI_API_KEY` | | Enables SkyFi archive search |
@@ -339,6 +349,7 @@ server/            zero-dependency Node HTTP server
   store.js         atomic JSON-file storage
 public/            the web app (plain ES modules, no build)
   js/app.js        UI on Mapbox GL JS
+  js/dance-floor/  sizing, panel patterns and ramp geometry
   js/geo.js        geodesy, fit and pack (shared with the server)
   js/references.js object catalog (shared with the server)
   js/modelfile.js  litemap-model document and .glb export (shared with the server)
