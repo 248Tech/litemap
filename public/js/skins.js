@@ -226,16 +226,38 @@ function stage(g, w, l, { color, stageStairs, stageSkirt = true }) {
   }
 }
 
+/** Portable parquet dance floor: 3 ft panels of oak strips laid in alternating directions, aluminium edge trim. */
 function danceFloor(g, w, l, { color }) {
-  const a = color || '#c8955a', b = shade(a, 0.62);
-  const c = 3 * FT;
+  const wood = color || '#b98650';
+  const c = 3 * FT, strips = 4, trim = 0.07;
+  const fine = g.canvas.width * c / w >= 12; // strip lines only when panels are big enough to read
+  let seed = 11;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   for (let y = 0, j = 0; y < l; y += c, j++) {
     for (let x = 0, i = 0; x < w; x += c, i++) {
-      g.fillStyle = (i + j) % 2 ? b : a; g.fillRect(x, y, c, c);
+      const pw = Math.min(c, w - x), pl = Math.min(c, l - y);
+      g.fillStyle = shade(wood, 0.9 + rnd() * 0.2);
+      g.fillRect(x, y, pw, pl);
+      if (fine) {
+        g.strokeStyle = 'rgba(60,35,15,.28)'; g.lineWidth = 0.012;
+        const across = (i + j) % 2 === 0;
+        for (let k = 1; k < strips; k++) {
+          if (across) line(g, x, y + (k * c) / strips, x + pw, y + (k * c) / strips);
+          else line(g, x + (k * c) / strips, y, x + (k * c) / strips, y + pl);
+        }
+      }
     }
   }
-  noise(g, 14, 5);
-  g.strokeStyle = '#c7c9cc'; g.lineWidth = 0.1; g.strokeRect(0.05, 0.05, w - 0.1, l - 0.1);
+  noise(g, 12, 5);
+  if (g.canvas.width * c / w >= 3) {
+    g.strokeStyle = 'rgba(40,22,8,.55)'; g.lineWidth = 0.02;
+    for (let x = c; x < w - 0.01; x += c) line(g, x, 0, x, l);
+    for (let y = c; y < l - 0.01; y += c) line(g, 0, y, w, y);
+  }
+  // brushed aluminium ramp edge
+  g.lineWidth = trim;
+  g.strokeStyle = '#aeb2b8'; g.strokeRect(trim / 2, trim / 2, w - trim, l - trim);
+  g.lineWidth = 0.015; g.strokeStyle = '#e4e7ea'; g.strokeRect(trim, trim, w - 2 * trim, l - 2 * trim);
 }
 
 /* ---------------------------------------------------------------- vehicles */
@@ -478,10 +500,16 @@ function parkingStall(g, w, l) {
 }
 function toilet(g, w, l, { color }) {
   const c = color || '#2f6fb3';
-  rr(g, 0.02, 0.02, w - 0.04, l - 0.04, 0.12); g.fillStyle = c; g.fill();
-  g.fillStyle = 'rgba(255,255,255,.55)'; rr(g, w * 0.2, l * 0.2, w * 0.6, l * 0.6, 0.08); g.fill();
-  g.strokeStyle = shade(c, 0.6); g.lineWidth = 0.03; rr(g, 0.02, 0.02, w - 0.04, l - 0.04, 0.12); g.stroke();
-  g.fillStyle = '#1d1e21'; circle(g, w * 0.82, l * 0.82, 0.07); g.fill();
+  rr(g, 0.02, 0.02, w - 0.04, l - 0.04, 0.1); g.fillStyle = shade(c, 0.85); g.fill();
+  // translucent roof dome, lit from the top-left
+  const gr = g.createRadialGradient(w * 0.38, l * 0.36, 0.05, w / 2, l / 2, w * 0.62);
+  gr.addColorStop(0, '#f6f8fa'); gr.addColorStop(1, '#c9d2da');
+  rr(g, 0.1, 0.1, w - 0.2, l - 0.2, 0.16); g.fillStyle = gr; g.fill();
+  g.strokeStyle = 'rgba(80,95,110,.35)'; g.lineWidth = 0.02;
+  for (const f of [0.38, 0.62]) line(g, w * f, 0.16, w * f, l - 0.16);
+  g.strokeStyle = shade(c, 0.55); g.lineWidth = 0.03; rr(g, 0.02, 0.02, w - 0.04, l - 0.04, 0.1); g.stroke();
+  g.fillStyle = shade(c, 1.15); g.fillRect(w * 0.22, 0, w * 0.56, 0.05); // door edge at the front
+  g.fillStyle = '#2a2c30'; circle(g, w * 0.8, l * 0.8, 0.065); g.fill(); // vent stack
 }
 function banquet(g, w, l) {
   g.fillStyle = hGrad(g, 0, w, [[0, '#d9d9d5'], [0.12, '#fbfbf8'], [0.88, '#fbfbf8'], [1, '#d9d9d5']]);
@@ -510,8 +538,11 @@ function roundTable(g, w, l, { color }) {
 }
 function person(g, w, l, { color }) {
   const shirt = color || '#3b6ea8';
-  g.fillStyle = shirt; g.beginPath(); g.ellipse(w / 2, l / 2, w * 0.48, l * 0.22, 0, 0, Math.PI * 2); g.fill();
-  g.fillStyle = '#3a2a20'; circle(g, w / 2, l / 2, w * 0.16); g.fill();
+  const sh = g.createLinearGradient(0, l * 0.3, 0, l * 0.7);
+  sh.addColorStop(0, shade(shirt, 1.2)); sh.addColorStop(1, shade(shirt, 0.75));
+  g.fillStyle = sh; g.beginPath(); g.ellipse(w / 2, l * 0.52, w * 0.47, l * 0.2, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#e0b48e'; circle(g, w / 2, l * 0.5, w * 0.15); g.fill();
+  g.fillStyle = '#3a2a20'; g.beginPath(); g.arc(w / 2, l * 0.5, w * 0.15, Math.PI * 0.95, Math.PI * 2.05); g.fill(); // hair toward the back
 }
 
 /* ---------------------------------------------------------------- courts */
@@ -626,7 +657,8 @@ function subfloor(g, w, l) {
   const cols = gridCount(w, across), rows = gridCount(l, along);
   g.fillStyle = '#24262a';
   g.fillRect(0, 0, w, l);
-  g.strokeStyle = '#555961';
+  noise(g, 9, 17);
+  g.strokeStyle = '#4a4e55';
   g.lineWidth = 0.025;
   g.beginPath();
   if (g.canvas.width / cols >= 3) {

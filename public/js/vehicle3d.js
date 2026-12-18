@@ -116,7 +116,7 @@ function car(w, l, { color }) {
 }
 
 function pickup(w, l, { color }) {
-  const o = [], p = color || '#6f7e8c', by = l * 0.56;
+  const o = [], p = color || '#7d2f2f', by = l * 0.56;
   for (const y of [l * 0.2, l * 0.78]) axle(o, w, y, 0.37, 0.26);
   box(o, w * 0.04, 0, 0.35, w * 0.96, l, 0.9, p);
   box(o, w * 0.08, l * 0.22, 0.9, w * 0.92, l * 0.52, 1.7, GLASS);
@@ -146,7 +146,7 @@ function semi(w, l, { color }) {
   const o = [];
   for (const y of [1.0, 3.6, 4.8, l - 3.2, l - 1.9]) axle(o, w, y, 0.5, 0.3);
   box(o, w * 0.15, 0.3, 0.6, w * 0.85, l - 0.5, 1.1, DARK);
-  tractorCab(o, w, color || '#c4452c');
+  tractorCab(o, w, color || '#1f4e8c');
   box(o, w * 0.01, 4.2, 1.25, w * 0.99, l, 4.0, '#f2f2f2');
   return o;
 }
@@ -219,7 +219,9 @@ function toilet(w, l, { color }) {
   const o = [];
   box(o, 0.02, 0.02, 0, w - 0.02, l - 0.02, 2.3, color || '#2f6fb3');
   box(o, 0, 0, 2.3, w, l, 2.38, '#eeeeee');
-  box(o, w * 0.2, -0.01, 0.1, w * 0.8, 0.02, 2.0, DARK);
+  box(o, w * 0.2, -0.01, 0.1, w * 0.8, 0.02, 2.0, tone(color || '#2f6fb3', 0.8)); // door
+  box(o, w * 0.72, -0.02, 1.0, w * 0.76, 0.0, 1.12, DARK); // latch
+  cyl(o, w * 0.8, l * 0.8, 2.38, 2.62, 0.06, DARK, 10); // vent stack
   return o;
 }
 
@@ -230,12 +232,30 @@ function banquet(w, l, { color }) {
   return o;
 }
 
+/** Rotate faces built around (cx, cy) by angle a (radians, counter-clockwise from +x toward +y). */
+function turn(faces, cx, cy, a) {
+  const c = Math.cos(a), sn = Math.sin(a);
+  const r = ([x, y, z]) => [cx + (x - cx) * c - (y - cy) * sn, cy + (x - cx) * sn + (y - cy) * c, z];
+  return faces.map((f) => ({ ...f, pts: f.pts.map(r), inside: r(f.inside) }));
+}
+
+/** A banquet chair centred on (cx, cy), seat 0.4 m square, backrest on its +y side before turning. */
+function chair(out, cx, cy, a, paint, legs = STEEL) {
+  const f = [], h = 0.2;
+  box(f, cx - h, cy - h, 0.43, cx + h, cy + h, 0.47, paint); // seat
+  box(f, cx - h, cy + h - 0.045, 0.47, cx + h, cy + h, 0.9, paint); // back
+  for (const dx of [-h + 0.02, h - 0.045]) for (const dy of [-h + 0.02, h - 0.045]) box(f, cx + dx, cy + dy, 0, cx + dx + 0.025, cy + dy + 0.025, 0.43, legs);
+  out.push(...turn(f, cx, cy, a));
+}
+
 function roundTable(w, l, { color }) {
-  const o = [], cx = w / 2, cy = l / 2, r = w * 0.25;
-  cyl(o, cx, cy, 0, 0.75, r, color || '#f4f4f0', 24);
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    cyl(o, cx + Math.cos(a) * w * 0.4, cy + Math.sin(a) * w * 0.4, 0, 0.46, 0.21, '#4a4f57', 8);
+  const o = [], cx = w / 2, cy = l / 2, rt = (60 * 0.0254) / 2, rc = rt + 0.32;
+  cyl(o, cx, cy, 0, 0.76, rt, '#f4f4f0', 28); // floor-length linen
+  cyl(o, cx, cy, 0.76, 0.78, rt * 0.16, '#e9e3d6', 10); // centrepiece
+  const paint = color || '#c4a25a';
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    chair(o, cx + Math.cos(a) * rc, cy + Math.sin(a) * rc, a - Math.PI / 2, paint, tone(paint, 0.7));
   }
   return o;
 }
@@ -337,16 +357,37 @@ function stage(w, l, { color, stageStairs, stageSkirt: skirt = true, lip = 0.02,
   const base = height - 0.07;
   if (skirt) stageSkirt(o, w, l, base);
   else stageLegs(o, w, l, base);
-  box(o, -lip, -lip, base, w + lip, l + lip, height, color || '#7b5ea7');
+  const deck = color || '#2f3034';
+  const { across, along } = REFERENCE_BY_ID[MODULAR_STAGING].grid;
+  const nx = gridCount(w, across), ny = gridCount(l, along);
+  if (nx * ny > 400) box(o, -lip, -lip, base, w + lip, l + lip, height, deck);
+  else {
+    // one box per deck, a hairline apart so the seams read; the outer edges keep the lip
+    const seam = 0.006;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const x0 = i ? (w * i) / nx + seam : -lip, x1 = i < nx - 1 ? (w * (i + 1)) / nx - seam : w + lip;
+      const y0 = j ? (l * j) / ny + seam : -lip, y1 = j < ny - 1 ? (l * (j + 1)) / ny - seam : l + lip;
+      box(o, x0, y0, base, x1, y1, height, tone(deck, (i + j) % 2 ? 1 : 1.06));
+    }
+    box(o, -lip, -lip, base, w + lip, l + lip, base + 0.02, STAIR_FRAME_COLOR); // frame under the seams
+  }
   for (const [left, right] of stageStairSpans(w, stageStairs)) {
     stageSteps(o, left, right, l, height);
   }
   return o;
 }
 
+/** Low parquet panels (3 ft) inside a bevelled aluminium edge, matching the plan skin. */
 function danceFloor(w, l, { color }) {
-  const o = [];
-  box(o, 0, 0, 0, w, l, 0.12, color || '#c9a46a');
+  const o = [], wood = color || '#b98650', trim = 0.07, top = 0.035;
+  box(o, 0, 0, 0, trim, l, top * 0.7, '#aeb2b8'); box(o, w - trim, 0, 0, w, l, top * 0.7, '#aeb2b8');
+  box(o, trim, 0, 0, w - trim, trim, top * 0.7, '#aeb2b8'); box(o, trim, l - trim, 0, w - trim, l, top * 0.7, '#aeb2b8');
+  const c = 3 * FT, iw = w - 2 * trim, il = l - 2 * trim;
+  const nx = Math.max(1, Math.round(iw / c)), ny = Math.max(1, Math.round(il / c));
+  if (nx * ny > 900) { box(o, trim, trim, 0, w - trim, l - trim, top, wood); return o; }
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    box(o, trim + (iw * i) / nx, trim + (il * j) / ny, 0, trim + (iw * (i + 1)) / nx, trim + (il * (j + 1)) / ny, top, tone(wood, (i + j) % 2 ? 0.93 : 1.03));
+  }
   return o;
 }
 
