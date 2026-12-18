@@ -3,7 +3,7 @@
  * Dimensions are stored in meters. `width` is across, `length` is along the
  * object's rotation axis. Circles use `width` as the diameter.
  */
-import { FLOOR } from './dance-floor/panels.js';
+import { FLOOR, rampMeters } from './dance-floor/panels.js';
 
 const ft = (v) => Math.round(v * 0.3048 * 1000) / 1000;
 
@@ -116,12 +116,13 @@ export const REFERENCE_OBJECTS = [
 export const REFERENCE_CATEGORIES = [...new Set(REFERENCE_OBJECTS.map((r) => r.category))];
 export const REFERENCE_BY_ID = Object.fromEntries(REFERENCE_OBJECTS.map((r) => [r.id, r]));
 
-export function snapGridDimensions(id, width, length) {
+export function snapGridDimensions(id, width, length, danceFloor) {
   const grid = REFERENCE_BY_ID[id]?.grid;
   if (!grid) return { width, length };
+  const trim = id === FLOOR ? 2 * rampMeters(danceFloor) : 0;
   return {
-    width: gridCount(width, grid.across) * grid.across,
-    length: gridCount(length, grid.along) * grid.along,
+    width: gridCount(width - trim, grid.across) * grid.across + trim,
+    length: gridCount(length - trim, grid.along) * grid.along + trim,
   };
 }
 

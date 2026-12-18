@@ -347,6 +347,7 @@ function buildSpec(serverUrl) {
             ...Object.fromEntries(['guestCount', 'customPercent', 'spacePerDancer', 'dancersOverride', 'clearWidth', 'clearLength']
               .map(key => [key, { type: 'string', maxLength: 32 }])),
             crowdPreset: { type: 'string', enum: ['typical', 'danceHeavy', 'custom'] },
+            edging: { type: 'string', enum: ['none', 'silver'], default: 'none', description: 'Silver ramp adds 6 inches on each edge. Width and length include the ramp.' },
             pattern: { type: 'string', enum: ['solid', 'checkerboard', 'reverse'] },
             tile: { type: 'string', enum: ['black', 'white', 'cherry', 'birch'] },
             tileB: { type: 'string', enum: ['black', 'white', 'cherry', 'birch'] },

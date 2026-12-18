@@ -1,7 +1,8 @@
 import { DANCE_FLOOR_PRODUCT as product, sizeDanceFloor } from './danceFloorSizer.js';
 import { layoutFloor } from './floorLayout.js';
-import { defaults, finishes, paintPanels } from './panels.js';
+import { defaults, finishes, paintFloor, rampFeet } from './panels.js';
 
+const size = settings => sizeDanceFloor(settings, { ...product, edgingWidth: rampFeet(settings) });
 const number = (name, label) => `<label>${label}<input class="input" name="${name}" inputmode="decimal" maxlength="32"></label>`;
 const select = (name, label, options) => `<label>${label}<select name="${name}">${Object.entries(options)
   .map(([id, text]) => `<option value="${id}">${text}</option>`).join('')}</select></label>`;
@@ -23,6 +24,7 @@ export function openFloorSizer(current, apply, editing = false) {
         ${number('clearWidth', 'Width (ft)')}${number('clearLength', 'Length (ft)')}
         <b>Panel finish</b>
         ${select('pattern', 'Pattern', { checkerboard: 'Checkerboard', reverse: 'Reverse checkerboard', solid: 'Solid' })}
+        ${select('edging', 'Edging', { none: 'None', silver: 'Silver ramp (6″)' })}
         ${select('tile', 'Primary', tiles)}${select('tileB', 'Secondary', tiles)}
       </div>
       <div class="df-preview">
@@ -41,22 +43,22 @@ export function openFloorSizer(current, apply, editing = false) {
   const choices = form.querySelector('.df-choices');
   const submit = form.querySelector('[type=submit]');
   for (const [key, value] of Object.entries(initial)) fields[key].value = value;
-  const alt = sizeDanceFloor(initial).alternate;
-  const matchesAlternate = alt && Math.abs(current?.width - alt.width * 0.3048) < 0.001
-    && Math.abs(current?.length - alt.length * 0.3048) < 0.001;
+  const alt = size(initial).alternate;
+  const matchesAlternate = alt && Math.abs(current?.width - alt.installedWidth * 0.3048) < 0.001
+    && Math.abs(current?.length - alt.installedLength * 0.3048) < 0.001;
   let choice = matchesAlternate ? 'alternate' : 'recommended', selection;
   function update() {
     const settings = Object.fromEntries(Object.keys(defaults).map(k => [k, fields[k].value.trim()]));
     fields.customPercent.parentElement.hidden = settings.crowdPreset !== 'custom';
     fields.tileB.disabled = settings.pattern === 'solid';
-    const sized = sizeDanceFloor(settings);
+    const sized = size(settings);
     const floor = sized[choice];
     selection = null;
     choices.replaceChildren();
     submit.disabled = true;
     canvas.hidden = !floor;
     if (!floor) {
-      result.textContent = sized.status === 'no-panel' ? 'No full 4 × 4 ft panel fits.' : Object.values(sized.errors).join(' ');
+      result.textContent = sized.status === 'no-panel' ? rampFeet(settings) ? 'No panel fits with the ramp. Allow at least 5 × 5 ft.' : 'No full 4 × 4 ft panel fits.' : Object.values(sized.errors).join(' ');
       return;
     }
     const { sceneW, sceneL, originX, originY, cols, rows, showRoom } =
@@ -71,11 +73,12 @@ export function openFloorSizer(current, apply, editing = false) {
       g.fillStyle = '#8193ac55';
       g.fillRect(0, 0, sceneW, sceneL);
     }
-    paintPanels(g, originX, originY, floor.width, floor.length, cols, rows, settings);
+    paintFloor(g, originX, originY, floor.installedWidth, floor.installedLength, cols, rows, settings, rampFeet(settings));
     g.restore();
     const limited = sized.status === 'limited';
     const capacity = choice === 'recommended' ? sized.capacity : Math.floor(floor.panelArea / sized.spacePerDancer);
     result.innerHTML = `<strong>${floor.width}′ × ${floor.length}′</strong>
+      ${rampFeet(settings) ? `Installed with ramp · ${floor.installedWidth}′ × ${floor.installedLength}′<br>` : ''}
       ${cols} × ${rows} · ${floor.panels} panels · ${floor.panelArea} sq ft<br>
       ${sized.dancers} expected dancers · ${sized.targetArea} sq ft target<br>Capacity ≈ ${capacity} dancers
       ${limited ? `<p>Largest fit leaves room for ${sized.shortfall} fewer dancers than expected.</p>` : ''}`;
@@ -90,11 +93,11 @@ export function openFloorSizer(current, apply, editing = false) {
         choices.append(button);
       }
     }
-    if (Math.max(floor.width, floor.length) * 0.3048 > 10000) {
+    if (Math.max(floor.installedWidth, floor.installedLength) * 0.3048 > 10000) {
       result.append(' This exceeds the map size limit.');
       return;
     }
-    selection = { width: floor.width * 0.3048, length: floor.length * 0.3048, danceFloor: settings };
+    selection = { width: floor.installedWidth * 0.3048, length: floor.installedLength * 0.3048, danceFloor: settings };
     submit.disabled = false;
   }
   form.oninput = e => {

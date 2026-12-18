@@ -4,7 +4,7 @@
  * x across, y front -> back (0 = front), z up. Parts follow the manufacturer
  * drawing dimensions and scale with the placed width/length.
  */
-import { FLOOR, panelColor } from './dance-floor/panels.js';
+import { FLOOR, panelColor, rampMeters, rampSides } from './dance-floor/panels.js';
 import { FT, outward, lightness } from './tentspec.js';
 import {
   CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
@@ -400,9 +400,17 @@ const MODELS = {
   [FLOOR]: (w, l, { danceFloor }) => {
     const faces = [];
     const { across, along } = REFERENCE_BY_ID[FLOOR].grid;
-    const cols = gridCount(w, across), rows = gridCount(l, along);
+    const edge = rampMeters(danceFloor), height = 0.035;
+    const cols = gridCount(w - 2 * edge, across), rows = gridCount(l - 2 * edge, along);
     for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
-      box(faces, i * across, j * along, 0, (i + 1) * across, (j + 1) * along, 0.035, panelColor(danceFloor, i, j));
+      const x = edge + i * across, y = edge + j * along;
+      box(faces, x, y, 0, x + across, y + along, height, panelColor(danceFloor, i, j));
+    }
+    if (edge) {
+      for (const side of rampSides(w, l, edge)) {
+        const pts = side.map(([x, y], i) => [x, y, i < 2 ? 0 : height]);
+        faces.push({ pts, color: '#d2dae2', alpha: 1, inside: [w / 2, l / 2, 0] });
+      }
     }
     return faces;
   },

@@ -6,7 +6,7 @@
  * Canvas x = the object's width (across), y = its length; the top edge is the
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
-import { FLOOR, paintPanels } from './dance-floor/panels.js';
+import { FLOOR, paintFloor, rampMeters } from './dance-floor/panels.js';
 import { has3d } from './vehicle3d.js';
 import {
   BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
@@ -706,7 +706,8 @@ const DRAW = {
   [FIXED_STAGE]: stage, [MODULAR_STAGING]: stage, 'dance-floor-20x20': danceFloor,
   [FLOOR]: (g, w, l, { danceFloor }) => {
     const { across, along } = REFERENCE_BY_ID[FLOOR].grid;
-    paintPanels(g, 0, 0, w, l, gridCount(w, across), gridCount(l, along), danceFloor);
+    const edge = rampMeters(danceFloor);
+    paintFloor(g, 0, 0, w, l, gridCount(w - 2 * edge, across), gridCount(l - 2 * edge, along), danceFloor, edge);
   },
   [BLACK_SUBFLOOR]: subfloor, [CHAIR_GROUP]: chairGroup,
   car, pickup, 'box-truck-26': boxTruck, 'semi-53': semi, 'trailer-53': trailer,

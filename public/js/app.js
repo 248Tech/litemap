@@ -13,7 +13,7 @@ import { isTent, cleanTent, resolveTent } from './tentspec.js';
 import { tentLayer } from './tent3d.js';
 import { has3d } from './vehicle3d.js';
 import { openFloorSizer } from './dance-floor/dialog.js';
-import { FLOOR, floorSettings } from './dance-floor/panels.js';
+import { FLOOR, floorSettings, rampMeters, defaults as floorDefaults } from './dance-floor/panels.js';
 import { openTentBuilder } from './tent-builder.js';
 import { IMAGERY_SOURCES, IMAGERY_BY_ID, tileUrls, tileSizeOf, defaultGibsDate, customSource, coversBox } from './imagery.js';
 
@@ -139,7 +139,7 @@ function refresh(f) {
   if (r) {
     if (gridOf(r)) {
       r.shape = 'rect';
-      Object.assign(r, snapGridDimensions(r.templateId, r.width, r.length));
+      Object.assign(r, snapGridDimensions(r.templateId, r.width, r.length, r.danceFloor));
     }
     if (r.shape === 'circle') r.length = r.width;
     f.geometry = { type: 'Polygon', coordinates: [geo.footprintRing({ ...r, clearance: 0 })] };
@@ -1692,6 +1692,10 @@ function renderInspector() {
       ${tpl && !grid ? `<div class="field"><label>Scale</label><div class="row"><input type="range" id="i-scale" min="10" max="400" step="1" value="${scale}" ${ro}><span class="unit" id="i-scale-v">${scale}%</span></div></div>` : ''}
       ${r.shape === 'circle' ? '' : `<div class="field"><label>Rotation</label><div class="row"><input type="range" id="i-rot-r" min="0" max="359.9" step="0.1" value="${r.rotation}" ${ro}><input type="number" class="input" id="i-rot" style="width:72px" step="1" value="${+r.rotation.toFixed(1)}" ${ro}><span class="unit">°</span></div></div>`}
       <div class="field"><label title="Kept clear on every side (stakes, guy lines, egress)">Clearance</label><div class="row"><input type="number" class="input" id="i-clear" step="0.5" min="0" value="${val(r.clearance)}" ${ro}><span class="unit">${u}</span></div></div>
+      ${!img && r.templateId === FLOOR ? `<div class="field"><label for="i-edging">Edging</label><select id="i-edging" ${ro}>
+        <option value="none">None</option>
+        <option value="silver" ${r.danceFloor?.edging === 'silver' ? 'selected' : ''}>Silver ramp (6″)</option>
+      </select></div>` : ''}
       ${!READONLY && !img && [FLOOR, 'dance-floor-20x20'].includes(r.templateId)
         ? '<button type="button" class="btn sm" data-act="size-floor">Open dance floor sizer…</button>' : ''}
       ${isTent(r.templateId) && !img ? tentCard(r) : ''}
@@ -1865,6 +1869,14 @@ function bindInspector() {
       edit((f, p, r) => { r.stageStairs = t.value; });
     } else if (t.id === 'i-stage-skirt') {
       edit((f, p, r) => { r.stageSkirt = t.value === 'true'; });
+    } else if (t.id === 'i-edging') {
+      edit((f, p, r) => {
+        const previous = rampMeters(r.danceFloor);
+        r.danceFloor = { ...floorDefaults, ...r.danceFloor, edging: t.value };
+        const change = 2 * (rampMeters(r.danceFloor) - previous);
+        r.width += change;
+        r.length += change;
+      }, { rerender: true });
     } else if (t.id === 'i-cols' || t.id === 'i-rows') {
       edit((f, p, r) => {
         const grid = gridOf(r);
@@ -1873,7 +1885,7 @@ function bindInspector() {
         const step = across ? grid.across : grid.along;
         const count = gridCount((num(t) ?? r[axis] / step) * step, step);
         t.value = count;
-        r[axis] = count * step;
+        r[axis] = count * step + 2 * rampMeters(r.danceFloor);
       });
     } else if (t.id === 'i-lock') {
       edit((f, p, r) => { r.lockAspect = t.checked; });

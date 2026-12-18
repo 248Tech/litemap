@@ -142,7 +142,7 @@ export function normalizeFeature(input, index = 0) {
     const shape = tpl?.grid && !r.objectId ? 'rect' : requestedShape;
     const rawWidth = finite(r.width ?? tpl?.width, 'reference.width', { min: 0.01, max: 10000 });
     const rawLength = shape === 'circle' ? rawWidth : finite(r.length ?? tpl?.length ?? rawWidth, 'reference.length', { min: 0.01, max: 10000 });
-    const { width, length } = snapGridDimensions(r.objectId ? null : tpl?.id, rawWidth, rawLength);
+    const { width, length } = snapGridDimensions(r.objectId ? null : tpl?.id, rawWidth, rawLength, r.danceFloor);
     const rotation = normDeg(finite(r.rotation ?? 0, 'reference.rotation'));
     const clearance = finite(r.clearance ?? 0, 'reference.clearance', { min: 0, max: 1000 });
     let center = r.center;

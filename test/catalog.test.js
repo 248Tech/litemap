@@ -162,3 +162,26 @@ test('modular dance floor settings and panel geometry survive a site round trip'
   danceFloor.tile = 'invalid';
   assert.equal((await create()).status, 400);
 });
+
+test('silver dance floor ramp adds a foot overall and slopes to grade on all four sides', async () => {
+  const reference = { templateId: 'modular-dance-floor', width: 17 * 0.3048, length: 21 * 0.3048,
+    danceFloor: { edging: 'silver' } };
+  const feature = { type: 'Feature', geometry: { type: 'Point', coordinates: [-83, 42.5] }, properties: { reference } };
+  const create = () => call('POST', '/api/v1/sites', { name: 'Ramp', features: [feature] });
+  const site = await create();
+  assert.equal(site.status, 201);
+  const saved = await call('GET', '/api/v1/sites/' + site.body.id);
+  const floor = saved.body.features.features[0].properties.reference;
+  assert.equal(floor.danceFloor.edging, 'silver');
+  assert.ok(Math.abs(floor.width - reference.width) < 1e-9);
+  assert.ok(Math.abs(floor.length - reference.length) < 1e-9);
+  const mesh = vehicleMesh(floor.templateId, floor.width, floor.length, floor);
+  assert.equal(mesh.length, 20 * 5 + 4);
+  assert.deepEqual(mesh[0].pts[0], [0.1524, 0.1524, 0.035]);
+  for (const face of mesh.slice(-4)) {
+    assert.deepEqual(face.pts.map(p => p[2]), [0, 0, 0.035, 0.035]);
+    assert.equal(face.color, '#d2dae2');
+  }
+  reference.danceFloor.edging = 'invalid';
+  assert.equal((await create()).status, 400);
+});
