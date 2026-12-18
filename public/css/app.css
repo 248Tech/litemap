@@ -515,3 +515,17 @@ body.embed .hide-embed, body.readonly .hide-readonly { display: none !important;
   .tb-body { grid-template-columns: 1fr; }
   .tb-qty { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Dance floor calculator */
+.df-layout { display:grid; grid-template-columns: 1fr 1fr; gap:18px; }
+.df-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-content:start; }
+.df-fields b { grid-column:1/-1; margin-top:6px; }
+.df-fields label { color:var(--muted); font-size:13px; }
+.df-fields :is(input,select) { display:block; width:100%; margin-top:5px; }
+.df-preview { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:12px; text-align:center; }
+.df-preview canvas { width:100%; }
+.df-result { line-height:1.6; font-variant-numeric:tabular-nums; }
+.df-result strong { display:block; font-size:24px; }
+.df-result p { font-weight:600; margin:6px 0; }
+.df-choices { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:10px; }
+@media(max-width:740px) { .df-layout { grid-template-columns: minmax(0,1fr); } }

@@ -3,6 +3,8 @@
  * Dimensions are stored in meters. `width` is across, `length` is along the
  * object's rotation axis. Circles use `width` as the diameter.
  */
+import { FLOOR } from './dance-floor/panels.js';
+
 const ft = (v) => Math.round(v * 0.3048 * 1000) / 1000;
 
 const TF = 'Frame & canopy tents';
@@ -75,6 +77,8 @@ export const REFERENCE_OBJECTS = [
   ...METRIC.map(([w, l]) => tentM(w, l)),
   { id: FIXED_STAGE, category: T, name: 'Stage 16×24 ft', shape: 'rect', width: ft(16), length: ft(24), color: '#bf5af2' },
   { id: MODULAR_STAGING, category: T, name: 'Modular staging · 4×8 ft decks', shape: 'rect', width: STAGE_DECK.across * 4, length: STAGE_DECK.along * 3, color: '#bf5af2', grid: STAGE_DECK },
+  { id: FLOOR, category: T, name: 'Dance floor sizer', shape: 'rect', width: ft(16), length: ft(16), color: '#bf5af2',
+    grid: { ...TILE_SIZE, item: 'panel', acrossLabel: 'Panels across' } },
   { id: 'dance-floor-20x20', category: T, name: 'Dance floor 20×20 ft', shape: 'rect', width: ft(20), length: ft(20), color: '#bf5af2' },
   { id: BLACK_SUBFLOOR, category: T, name: 'Black subfloor · 4×4 ft tiles', shape: 'rect', width: TILE_SIZE.across, length: TILE_SIZE.along, color: '#24262a', grid: TILE_SIZE },
 

@@ -4,6 +4,7 @@
  * x across, y front -> back (0 = front), z up. Parts follow the manufacturer
  * drawing dimensions and scale with the placed width/length.
  */
+import { FLOOR, panelColor } from './dance-floor/panels.js';
 import { FT, outward, lightness } from './tentspec.js';
 import {
   CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
@@ -396,15 +397,24 @@ const MODELS = {
   'container-20': container('#a6452c'), 'container-40': container('#2e6a96'),
   forklift, 'boom-lift': boomLift, 'dumpster-30yd': dumpster, 'generator-towable': generator,
   'portable-toilet': toilet, 'banquet-table-8': banquet, 'round-table-60': roundTable, person,
+  [FLOOR]: (w, l, { danceFloor }) => {
+    const faces = [];
+    const { across, along } = REFERENCE_BY_ID[FLOOR].grid;
+    const cols = gridCount(w, across), rows = gridCount(l, along);
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      box(faces, i * across, j * along, 0, (i + 1) * across, (j + 1) * along, 0.035, panelColor(danceFloor, i, j));
+    }
+    return faces;
+  },
   [CHAIR_GROUP]: chairGroup,
   [FIXED_STAGE]: stage, 'dance-floor-20x20': danceFloor,
   [MODULAR_STAGING]: (w, l, opts) => stage(w, l, { ...opts, lip: 0, height: 4 * FT }),
 };
 
-/** Very large seating layouts retain their plan skin to bound mesh and picking costs. */
+/** Very large seating and dance floor layouts retain their plan skin to bound mesh and picking costs. */
 export function has3d(templateId, w, l) {
-  if (templateId !== CHAIR_GROUP) return Boolean(MODELS[templateId]);
-  const { across, along } = REFERENCE_BY_ID[CHAIR_GROUP].grid;
+  if (templateId !== CHAIR_GROUP && templateId !== FLOOR) return Boolean(MODELS[templateId]);
+  const { across, along } = REFERENCE_BY_ID[templateId].grid;
   return gridCount(w, across) * gridCount(l, along) <= 1200;
 }
 

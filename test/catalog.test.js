@@ -139,3 +139,26 @@ test('stage stair placement survives saving and drives the 3D layout', async () 
   });
   assert.deepEqual(sides, [[true, false], [false, true], [true, true]]);
 });
+
+test('modular dance floor settings and panel geometry survive a site round trip', async () => {
+  const danceFloor = { guestCount: '150', tile: 'cherry', tileB: 'birch', pattern: 'reverse' };
+  const reference = { templateId: 'modular-dance-floor', width: 4.9, length: 6.1, danceFloor };
+  const feature = { type: 'Feature', geometry: { type: 'Point', coordinates: [-83, 42.5] }, properties: { reference } };
+  const create = () => call('POST', '/api/v1/sites', { name: 'Reception', features: [feature] });
+  const site = await create();
+  assert.equal(site.status, 201);
+  const saved = await call('GET', '/api/v1/sites/' + site.body.id);
+  const floor = saved.body.features.features[0].properties.reference;
+  for (const [key, value] of Object.entries(danceFloor)) assert.equal(floor.danceFloor[key], value);
+  assert.equal(floor.width, 4 * 1.2192);
+  assert.equal(floor.length, 5 * 1.2192);
+  const mesh = vehicleMesh(floor.templateId, floor.width, floor.length, floor);
+  assert.equal(mesh.length, 5 * 20);
+  assert.equal(mesh[0].color, '#e6d3b0');
+  assert.equal(mesh[5].color, '#7a3032');
+  reference.templateId = 'car';
+  assert.equal((await create()).status, 400);
+  reference.templateId = 'modular-dance-floor';
+  danceFloor.tile = 'invalid';
+  assert.equal((await create()).status, 400);
+});

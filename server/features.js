@@ -2,6 +2,7 @@
 import { measureGeometry, footprintRing, centroid, closeRing, normDeg, openRing } from '../public/js/geo.js';
 import { REFERENCE_BY_ID, snapGridDimensions, isStage, STAGE_STAIR_OPTIONS } from '../public/js/references.js';
 import { ROOFS, WALLS, SIDES, LIMITS, BLOCKS_PER_LEG, isTent, cleanTent } from '../public/js/tentspec.js';
+import { FLOOR, floorSettings } from '../public/js/dance-floor/panels.js';
 import { newId } from './store.js';
 
 export class HttpError extends Error {
@@ -150,6 +151,11 @@ export function normalizeFeature(input, index = 0) {
     if (center == null) bad('reference objects need reference.center or a Point geometry');
     center = lonLat(center, 'reference.center');
     props.reference = { templateId: tpl?.id ?? null, shape, width, length, rotation, clearance, center };
+    if (r.danceFloor != null) {
+      const settings = floorSettings(r.danceFloor);
+      if (r.objectId || tpl?.id !== FLOOR || !settings) bad('Invalid modular dance floor settings');
+      props.reference.danceFloor = settings;
+    }
     if ((r.stageStairs != null || r.stageSkirt != null) && (r.objectId || !isStage(tpl?.id))) {
       bad('reference.stageStairs and reference.stageSkirt are only allowed on stage templates');
     }

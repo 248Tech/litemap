@@ -6,6 +6,7 @@
  * Canvas x = the object's width (across), y = its length; the top edge is the
  * object's front (the rotation bearing), matching the uploaded-object images.
  */
+import { FLOOR, paintPanels } from './dance-floor/panels.js';
 import { has3d } from './vehicle3d.js';
 import {
   BLACK_SUBFLOOR, CHAIR_GROUP, CHAIR_SEAT, FIXED_STAGE, MODULAR_STAGING, REFERENCE_BY_ID, gridCount,
@@ -703,6 +704,10 @@ function chairGroup(g, w, l, { color = null }) {
 /* ---------------------------------------------------------------- registry */
 const DRAW = {
   [FIXED_STAGE]: stage, [MODULAR_STAGING]: stage, 'dance-floor-20x20': danceFloor,
+  [FLOOR]: (g, w, l, { danceFloor }) => {
+    const { across, along } = REFERENCE_BY_ID[FLOOR].grid;
+    paintPanels(g, 0, 0, w, l, gridCount(w, across), gridCount(l, along), danceFloor);
+  },
   [BLACK_SUBFLOOR]: subfloor, [CHAIR_GROUP]: chairGroup,
   car, pickup, 'box-truck-26': boxTruck, 'semi-53': semi, 'trailer-53': trailer,
   'container-20': (g, w, l, o) => container(g, w, l, o, '#a6452c'),
@@ -751,7 +756,7 @@ const CACHE_MAX = 64;
  */
 export function skinUrl(templateId, width, length, color, pad = 0, opts = {}) {
   if (!drawerFor(templateId)) return null;
-  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}|${opts.stageStairs || ''}|${opts.stageSkirt === false ? 0 : 1}`;
+  const key = `${templateId}|${width.toFixed(2)}|${length.toFixed(2)}|${color || ''}|${pad.toFixed(3)}|${opts.tent ? JSON.stringify(opts.tent) : ''}|${opts.floor ? 1 : 0}|${opts.danceFloor ? JSON.stringify(opts.danceFloor) : ''}|${opts.stageStairs || ''}|${opts.stageSkirt === false ? 0 : 1}`;
   let url = cache.get(key);
   if (url) { cache.delete(key); cache.set(key, url); return url; }
   const c = render(templateId, width, length, color, MAX_PX, MAX_PPM, pad, opts);

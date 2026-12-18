@@ -12,6 +12,8 @@ import { skinUrl, skinThumb, hasSkin, ballastPad, stageSkinPad } from './skins.j
 import { isTent, cleanTent, resolveTent } from './tentspec.js';
 import { tentLayer } from './tent3d.js';
 import { has3d } from './vehicle3d.js';
+import { openFloorSizer } from './dance-floor/dialog.js';
+import { FLOOR, floorSettings } from './dance-floor/panels.js';
 import { openTentBuilder } from './tent-builder.js';
 import { IMAGERY_SOURCES, IMAGERY_BY_ID, tileUrls, tileSizeOf, defaultGibsDate, customSource, coversBox } from './imagery.js';
 
@@ -210,6 +212,8 @@ function normalize(input, i = state.features.length) {
     }
     const tent = isTent(r.templateId) && !r.objectId ? cleanTent(r.tent) : null;
     if (tent) r.tent = tent; else delete r.tent;
+    if (r.templateId === FLOOR && !r.objectId) r.danceFloor = floorSettings(r.danceFloor) || undefined;
+    else delete r.danceFloor;
     if (r.objectId || !isStage(r.templateId) || !STAGE_STAIR_OPTIONS.includes(r.stageStairs)) delete r.stageStairs;
     if (r.objectId || !isStage(r.templateId) || typeof r.stageSkirt !== 'boolean') delete r.stageSkirt;
     p.name ||= tpl?.name || 'Object';
@@ -390,7 +394,7 @@ function sync3d() {
       if (!isTent(r.templateId)) {
         return {
           id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length,
-          model: r.templateId, paint: skinTint(r, f.properties.color), stageStairs: r.stageStairs, stageSkirt: r.stageSkirt,
+          model: r.templateId, paint: skinTint(r, f.properties.color), danceFloor: r.danceFloor, stageStairs: r.stageStairs, stageSkirt: r.stageSkirt,
         };
       }
       return { id: f.id, center: r.center, rotation: r.rotation, width: r.width, length: r.length, tent: r.tent, color: skinTint(r, f.properties.color) || '#f6f6f3', ballast: state.showBallast };
@@ -491,7 +495,7 @@ const skinCorners = (r, center = r.center, rotation = r.rotation) => imageCorner
 function skinSpec(r, color, center = r.center, rotation = r.rotation, opacity = 1) {
   // in 3D the tent roof / vehicle body is drawn by the 3D layer; the sprite keeps only the floor / shadow
   const opts = isTent(r.templateId) ? { tent: r.tent, floor: state.show3d }
-    : { floor: state.show3d && has3d(r.templateId, r.width, r.length), stageStairs: r.stageStairs, stageSkirt: r.stageSkirt };
+    : { danceFloor: r.danceFloor, floor: state.show3d && has3d(r.templateId, r.width, r.length), stageStairs: r.stageStairs, stageSkirt: r.stageSkirt };
   const url = skinUrl(r.templateId, r.width, r.shape === 'circle' ? r.width : r.length, skinTint(r, color), skinPad(r), opts);
   return url ? { url, coordinates: skinCorners(r, center, rotation), opacity, underlay: isSubfloor(r) } : null;
 }
@@ -782,7 +786,7 @@ function placeReference(ll) {
       kind: 'reference', name: tpl.name, color: tpl.color,
       reference: tpl.objectId
         ? { templateId: null, objectId: tpl.objectId, shape: 'rect', width: tpl.width, length: tpl.length, rotation, opacity: 1, lockAspect: true }
-        : { templateId: tpl.id, shape: tpl.shape, width: tpl.width, length: tpl.length, rotation, ...(tpl.tent ? { tent: tpl.tent } : {}) },
+        : { templateId: tpl.id, shape: tpl.shape, width: tpl.width, length: tpl.length, rotation, ...(tpl.danceFloor ? { danceFloor: tpl.danceFloor } : {}), ...(tpl.tent ? { tent: tpl.tent } : {}) },
     },
   });
   clearScratch('__ghost');
@@ -796,7 +800,7 @@ function renderGhost() {
   scratchView('__ghost').overlay('g', 'polygon', geo.openRing(ring), dashed(t.color, 2));
   if (t.objectId) putObjImage('lm-obj-__ghost', { url: objImageUrl(t.objectId), coordinates: imageCorners(geo.openRing(ring)), opacity: 0.65 });
   else if (state.showSkins) {
-    const spec = skinSpec({ templateId: t.id, shape: t.shape, width: t.width, length: t.length, tent: t.tent }, t.built ? t.color : null, cursorLL, geo.normDeg(Math.round(map.getBearing())), 0.7);
+    const spec = skinSpec({ templateId: t.id, shape: t.shape, width: t.width, length: t.length, danceFloor: t.danceFloor, tent: t.tent }, t.built ? t.color : null, cursorLL, geo.normDeg(Math.round(map.getBearing())), 0.7);
     if (spec) putObjImage('lm-obj-__ghost', spec);
   }
 }
@@ -1521,7 +1525,7 @@ function renderCatalog() {
         + (state.models.length || READONLY ? '' : '<a class="btn sm" href="/modeler" target="_blank" rel="noopener" title="Model a tent in 3D and save it as a map object">3D Modeler</a>') : '';
     return `<h3>${esc(cat)}${build}</h3>${items.map((r) => `
       <button type="button" class="catalog-item${state.template?.id === r.id && !state.template.built ? ' on' : ''}" data-tpl="${r.id}">
-        ${(() => { const u = skinThumb(r); return u ? `<img class="skin-thumb" src="${u}" alt="" loading="lazy">` : '<i class="skin-thumb none"></i>'; })()}<span>${esc(r.name)}</span><small>${esc(geo.fmtDims(r.width, r.length, state.units, r.shape))}</small>
+        ${(() => { const u = skinThumb(r); return u ? `<img class="skin-thumb" src="${u}" alt="" loading="lazy">` : '<i class="skin-thumb none"></i>'; })()}<span>${esc(r.name)}</span><small>${r.id === FLOOR ? 'By guests…' : esc(geo.fmtDims(r.width, r.length, state.units, r.shape))}</small>
       </button>`).join('')}`;
   }).join('');
   $('#catalog-list').innerHTML = upload + ((modelsHtml + myHtml + html) || '<div class="empty">No matches</div>');
@@ -1688,6 +1692,8 @@ function renderInspector() {
       ${tpl && !grid ? `<div class="field"><label>Scale</label><div class="row"><input type="range" id="i-scale" min="10" max="400" step="1" value="${scale}" ${ro}><span class="unit" id="i-scale-v">${scale}%</span></div></div>` : ''}
       ${r.shape === 'circle' ? '' : `<div class="field"><label>Rotation</label><div class="row"><input type="range" id="i-rot-r" min="0" max="359.9" step="0.1" value="${r.rotation}" ${ro}><input type="number" class="input" id="i-rot" style="width:72px" step="1" value="${+r.rotation.toFixed(1)}" ${ro}><span class="unit">°</span></div></div>`}
       <div class="field"><label title="Kept clear on every side (stakes, guy lines, egress)">Clearance</label><div class="row"><input type="number" class="input" id="i-clear" step="0.5" min="0" value="${val(r.clearance)}" ${ro}><span class="unit">${u}</span></div></div>
+      ${!READONLY && !img && [FLOOR, 'dance-floor-20x20'].includes(r.templateId)
+        ? '<button type="button" class="btn sm" data-act="size-floor">Open dance floor sizer…</button>' : ''}
       ${isTent(r.templateId) && !img ? tentCard(r) : ''}
       ${isStage(r.templateId) && !img ? `<div class="field"><label for="i-stage-stairs">Rear stairs</label><select id="i-stage-stairs" ${ro}>
         ${STAGE_STAIR_OPTIONS.map((side) => `<option value="${side}" ${(r.stageStairs ?? 'right') === side ? 'selected' : ''}>${side[0].toUpperCase() + side.slice(1)}</option>`).join('')}
@@ -1843,6 +1849,7 @@ function bindInspector() {
       edit((f, p, r) => {
         const wasDefaultName = !p.name || REFERENCE_BY_ID[r.templateId]?.name === p.name;
         Object.assign(r, { templateId: tpl.id, shape: tpl.shape, width: tpl.width, length: tpl.length });
+        if (tpl.id !== FLOOR) delete r.danceFloor;
         if (!isTent(tpl.id)) delete r.tent;
         if (!isStage(tpl.id)) {
           delete r.stageStairs;
@@ -1896,6 +1903,15 @@ function bindInspector() {
     inspectorUndoArmed = true;
     switch (act) {
       case 'zoom': zoomTo([f]); break;
+      case 'size-floor':
+        openFloorSizer(f.properties.reference, (size) => {
+          if (byId(state.selectedId) !== f) return;
+          edit((_, p, r) => {
+            if (p.name === REFERENCE_BY_ID[r.templateId].name) p.name = 'Dance floor';
+            Object.assign(r, size, { templateId: FLOOR });
+          }, { rerender: true });
+        }, true);
+        break;
       case 'tent-builder': editTent(f); break;
       case 'measurements': {
         if (READONLY) break;
@@ -3042,6 +3058,14 @@ function bindChrome() {
     const ob = e.target.closest('[data-obj]');
     const b = e.target.closest('[data-tpl]');
     if (!mo && !ob && !b) return;
+    if (b?.dataset.tpl === FLOOR) {
+      return openFloorSizer(state.template?.id === FLOOR ? state.template : null, (size) => {
+        state.template = { ...REFERENCE_BY_ID[FLOOR], ...size, name: 'Dance floor' };
+        setTool('reference');
+        $('#panel').classList.remove('open');
+        toast('Click the map to place your dance floor');
+      });
+    }
     state.template = mo ? modelTemplate(modelById(mo.dataset.model)) : ob ? objTemplate(objectById(ob.dataset.obj)) : REFERENCE_BY_ID[b.dataset.tpl];
     state.placed = false;
     renderCatalog();
